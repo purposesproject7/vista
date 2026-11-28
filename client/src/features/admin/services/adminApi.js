@@ -362,8 +362,16 @@ export const fetchStudents = async (filters = {}) => {
  * Fetch detailed information for a specific student by regNo
  * @param {string} regNo - The student registration number
  */
-export const fetchStudentDetails = async (regNo) => {
-  const response = await api.get(`/admin/student/${regNo}`);
+// A regNo can have records in several schools, programmes and years; the
+// student's own context picks the record. Accepts mapped or backend shapes.
+const studentContext = (student) => {
+  if (!student) return {};
+  const context = { school: student.school, program: student.program || student.programme, academicYear: student.academicYear };
+  return Object.fromEntries(Object.entries(context).filter(([, value]) => value));
+};
+
+export const fetchStudentDetails = async (regNo, student) => {
+  const response = await api.get(`/admin/student/${regNo}`, { params: studentContext(student) });
   if (response.data.success) {
     return {
       success: true,
@@ -416,8 +424,8 @@ export const notifyDuplicateProjectGuides = async (duplicates) => {
  * @param {string} regNo - The student registration number
  * @param {Object} data - Updated student data
  */
-export const updateStudent = async (regNo, data) => {
-  const response = await api.put(`/admin/student/${regNo}`, data);
+export const updateStudent = async (regNo, data, student) => {
+  const response = await api.put(`/admin/student/${regNo}`, data, { params: studentContext(student) });
   return response.data;
 };
 
@@ -425,8 +433,8 @@ export const updateStudent = async (regNo, data) => {
  * Undo PAT status for a student
  * @param {string} regNo - The student registration number
  */
-export const undoStudentPAT = async (regNo) => {
-  const response = await api.patch(`/admin/student/${regNo}/undo-pat`);
+export const undoStudentPAT = async (regNo, student) => {
+  const response = await api.patch(`/admin/student/${regNo}/undo-pat`, undefined, { params: studentContext(student) });
   return response.data;
 };
 
@@ -434,8 +442,8 @@ export const undoStudentPAT = async (regNo) => {
  * Delete student
  * @param {string} regNo - The student registration number
  */
-export const deleteStudent = async (regNo) => {
-  const response = await api.delete(`/admin/student/${regNo}`);
+export const deleteStudent = async (regNo, student) => {
+  const response = await api.delete(`/admin/student/${regNo}`, { params: studentContext(student) });
   return response.data;
 };
 
@@ -444,8 +452,8 @@ export const deleteStudent = async (regNo) => {
  * @param {string} regNo - The student registration number
  * @param {Object} reviews - Updated reviews data with marks
  */
-export const updateStudentMarks = async (regNo, reviews) => {
-  const response = await api.put(`/admin/student/${regNo}/marks`, { reviews });
+export const updateStudentMarks = async (regNo, reviews, student) => {
+  const response = await api.put(`/admin/student/${regNo}/marks`, { reviews }, { params: studentContext(student) });
   return response.data;
 };
 

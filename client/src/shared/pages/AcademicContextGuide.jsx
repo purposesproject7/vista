@@ -81,6 +81,7 @@ const AcademicContextGuide = () => (
           <Rule ok={false}>A guide must belong to the team's school and programme, unless the department-mismatch override is used at creation.</Rule>
           <Rule ok>Panel members may be faculty from any school.</Rule>
           <Rule ok={false}>A student's year cannot be changed while they are in an active team. Move the team instead.</Rule>
+          <Rule ok>The same registration number may be uploaded into another school, programme or year. This adds a record and keeps the old one.</Rule>
         </ul>
       </Section>
 
@@ -95,7 +96,21 @@ const AcademicContextGuide = () => (
         </ul>
       </Section>
 
-      <Section title="6. Who uses which context">
+      <Section title="6. One student, several records">
+        <p>
+          A registration number can have <b>one record per school · programme · year</b>. A CSE student can be uploaded again by the Mechanical programme the next year, or by two programmes in the same year. Each upload creates its own record, with its own home context and team.
+        </p>
+        <ul className="list-disc pl-5 space-y-1">
+          <li>Uploading the same regNo into the <b>same</b> school, programme and year updates that record. Any other context adds a new record and never moves the old one.</li>
+          <li>All records of a regNo are one person. They share the email address and the password. A new record does not send a new welcome email, and a password change or reset applies to every record.</li>
+          <li>An email address can belong to only one registration number.</li>
+          <li>When a student signs in, they open one record. A current-year record comes first, then one in an active team, then the newest.</li>
+          <li>Coordinators always act on the record in their own context. Admins pick the record from the list, which carries its school, programme and year.</li>
+          <li>Two records of the same student cannot be on the same team.</li>
+        </ul>
+      </Section>
+
+      <Section title="7. Who uses which context">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead>

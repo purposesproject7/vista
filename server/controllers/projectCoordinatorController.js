@@ -673,12 +673,15 @@ export async function getStudentList(req, res) {
   }
 }
 
+// A regNo may have records in several contexts; coordinators act on the one in theirs
+const coordinatorScope = req => ({ school: req.coordinator.school, program: req.coordinator.program, academicYear: req.coordinator.academicYear });
+
 /**
  * Get student by registration number (project coordinator)
  */
 export async function getStudentByRegNo(req, res) {
   try {
-    const student = await StudentService.getStudentByRegNo(req.params.regNo, req.coordinator.academicYear);
+    const student = await StudentService.getStudentByRegNo(req.params.regNo, coordinatorScope(req));
 
     if (!student) {
       return res.status(404).json({
@@ -721,7 +724,7 @@ export async function createStudent(req, res) {
     const { regNo, name, emailId, phoneNumber } = req.body;
 
     // Check if student already exists
-    const existing = await StudentService.getStudentByRegNo(regNo, req.coordinator.academicYear);
+    const existing = await StudentService.getStudentByRegNo(regNo, coordinatorScope(req));
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -739,7 +742,7 @@ export async function createStudent(req, res) {
     );
 
     if (result.created === 1) {
-      const student = await StudentService.getStudentByRegNo(regNo, req.coordinator.academicYear);
+      const student = await StudentService.getStudentByRegNo(regNo, coordinatorScope(req));
 
       res.status(201).json({
         success: true,
@@ -809,7 +812,7 @@ export async function updateStudent(req, res) {
     }
 
     const coordinator = req.coordinator;
-    const student = await StudentService.getStudentByRegNo(req.params.regNo, req.coordinator.academicYear);
+    const student = await StudentService.getStudentByRegNo(req.params.regNo, coordinatorScope(req));
 
     if (!student) {
       return res.status(404).json({
@@ -833,7 +836,7 @@ export async function updateStudent(req, res) {
     const updatedStudent = await StudentService.updateStudent(
       req.params.regNo,
       req.body,
-      req.user._id, req.coordinator.academicYear
+      req.user._id, coordinatorScope(req)
     );
 
     res.status(200).json({
@@ -862,7 +865,7 @@ export async function deleteStudent(req, res) {
     }
 
     const coordinator = req.coordinator;
-    const student = await StudentService.getStudentByRegNo(req.params.regNo, req.coordinator.academicYear);
+    const student = await StudentService.getStudentByRegNo(req.params.regNo, coordinatorScope(req));
 
     if (!student) {
       return res.status(404).json({
@@ -883,7 +886,7 @@ export async function deleteStudent(req, res) {
       });
     }
 
-    await StudentService.deleteStudent(req.params.regNo, req.user._id, req.coordinator.academicYear);
+    await StudentService.deleteStudent(req.params.regNo, req.user._id, coordinatorScope(req));
 
     res.status(200).json({
       success: true,

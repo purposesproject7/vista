@@ -50,7 +50,8 @@ const generateStudentToken = (student) => {
 const CASE_INSENSITIVE = { locale: "en", strength: 2 };
 
 async function loginStudent(req, res, emailId, password) {
-  const student = await Student.findOne({ emailId }).collation(CASE_INSENSITIVE).select("+password");
+  // One person may hold records in several academic contexts; pick the one to sign in to
+  const student = await Student.findAccount(emailId, { withPassword: true });
 
   if (!student) {
     logger.warn("login_failed", {

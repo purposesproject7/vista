@@ -360,15 +360,27 @@ export class ProjectService {
   }
 
   /**
+   * Of one regNo's records in the team's year, the one to add to the team:
+   * the record in the team's own school/programme, else the only one.
+   */
+  static pickTeamMember(records, context) {
+    if (records.length <= 1) return records[0] || null;
+    const own = records.filter((r) => contextValue(r.school) === contextValue(context.school) && contextValue(r.program) === contextValue(context.program));
+    if (own.length === 1) return own[0];
+    throw new Error(`Student ${records[0].regNo} has several records in ${context.academicYear}; add them from the team's own programme or remove the extra record.`);
+  }
+
+  /**
    * Get projects by student ID (Reg No)
    */
   static async getProjectsByStudent(regNo) {
-    const student = await Student.findOne({ regNo });
-    if (!student) {
+    // Every record of this regNo, across schools, programmes and years
+    const students = await Student.find({ regNo }).select("_id").lean();
+    if (!students.length) {
       throw new Error(`Student with Reg No ${regNo} not found.`);
     }
 
-    return await Project.find({ students: student._id })
+    return await Project.find({ students: { $in: students.map((s) => s._id) } })
       .populate("students", "name regNo emailId")
       .populate("guideFaculty", "name employeeId")
       .populate("panel")
@@ -525,9 +537,12 @@ export class ProjectService {
     const facultyByEmpId = new Map(
       faculties.map((f) => [String(f.employeeId).trim(), f])
     );
-    const studentByRegNo = new Map(
-      students.map((s) => [s.regNo.toUpperCase(), s])
-    );
+    // A regNo may have several records in one year (one per programme)
+    const studentByRegNo = new Map();
+    for (const s of students) {
+      const key = s.regNo.toUpperCase();
+      studentByRegNo.set(key, [...(studentByRegNo.get(key) || []), s]);
+    }
 
     // Build a set of student _ids already in an active project, mapped to project name
     const studentIdToProjectName = new Map();
@@ -622,7 +637,7 @@ export class ProjectService {
             typeof studentData === "string" ? studentData : studentData?.regNo;
           if (!regNo) throw new Error("Invalid student data. Expected Reg No.");
 
-          const student = studentByRegNo.get(regNo.toUpperCase());
+          const student = ProjectService.pickTeamMember(studentByRegNo.get(regNo.toUpperCase()) || [], projectContext);
           if (!student) {
             throw new Error(`Student with Reg No ${regNo} not found.`);
           }
@@ -796,7 +811,10 @@ export class ProjectService {
       }
 
       // 1. Check if student exists
-      let student = await Student.findOne({ regNo, academicYear: projectAcademicYear });
+      let student = ProjectService.pickTeamMember(
+        await Student.find({ regNo, academicYear: projectAcademicYear }),
+        { school: projectSchool, program: projectProgram, academicYear: projectAcademicYear }
+      );
 
       // 2. If valid object provided and student not found, create them
       if (

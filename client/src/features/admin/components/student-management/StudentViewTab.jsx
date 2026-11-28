@@ -67,7 +67,7 @@ const StudentViewTab = ({ onStudentsLoaded }) => {
             // We need regNo. If found has it, good.
             if (found.regNo) {
               setLoading(true);
-              const detailsResponse = await fetchStudentDetails(found.regNo);
+              const detailsResponse = await fetchStudentDetails(found.regNo, found);
               if (detailsResponse.success && detailsResponse.student) {
                 student = detailsResponse.student;
               } else {
@@ -145,7 +145,7 @@ const StudentViewTab = ({ onStudentsLoaded }) => {
     if (window.confirm(`Are you sure you want to delete student ${student.name} (${student.regNo})?`)) {
       try {
         setLoading(true);
-        const response = await deleteStudent(student.regNo);
+        const response = await deleteStudent(student.regNo, student);
         if (response.success) {
           showToast('Student deleted successfully', 'success');
           loadStudents();
@@ -164,7 +164,7 @@ const StudentViewTab = ({ onStudentsLoaded }) => {
   const handleUndoPAT = async (student) => {
     try {
       setLoading(true);
-      const response = await undoStudentPAT(student.regNo);
+      const response = await undoStudentPAT(student.regNo, student);
       if (response.success) {
         showToast('Successfully removed PAT status', 'success');
         // Optimistic UI update to instantly flush out the button

@@ -29,6 +29,8 @@ export async function validateProjectAssignments() {
   if (Student && studentIds.length) {
     const students = await Student.collection.find({ _id: { $in: studentIds } }).toArray();
     if (students.length !== studentIds.length || students.some(student => !sameYear(student, this, master))) throw new Error('Every project member must exist in the same academic year as the project.');
+    // Two records of one person (same regNo, other programme) cannot share a team
+    if (new Set(students.map(student => contextValue(student.regNo))).size !== students.length) throw new Error('A student cannot occur twice in a project.');
   }
   const panelIds = [this.panel, ...(this.reviewPanels || []).map(assignment => assignment.panel)].filter(Boolean).map(panel => panel._id || panel);
   if (Panel && panelIds.length) {

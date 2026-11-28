@@ -57,10 +57,12 @@ export async function auditAcademicContext() {
       }
     }
   }
-  const registrations = new Set();
+  // A regNo may repeat across contexts, but its records must describe one person
+  const regNoByEmail = new Map();
   for (const student of students.values()) {
-    if (registrations.has(contextValue(student.regNo))) issue('Student.registrationAcrossYears');
-    registrations.add(contextValue(student.regNo));
+    const email = contextValue(student.emailId), regNo = contextValue(student.regNo);
+    if (regNoByEmail.has(email) && regNoByEmail.get(email) !== regNo) issue('Student.emailAcrossRegistrations');
+    regNoByEmail.set(email, regNo);
   }
   for (const project of projects.values()) {
     for (const id of project.students || []) {

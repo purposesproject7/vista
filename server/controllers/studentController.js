@@ -15,7 +15,7 @@ export async function getProfile(req, res) {
   try {
     const { regNo } = req.params;
 
-    const student = await StudentService.getStudentByRegNo(regNo, req.user.academicYear);
+    const student = await StudentService.getStudentByRegNo(regNo, StudentService.contextOf(req.user));
 
     if (!student) {
       return res.status(404).json({

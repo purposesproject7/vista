@@ -830,7 +830,8 @@ export class PanelService {
         // Find Project
         let project = null;
         if (studentRegNo) {
-          const student = await Student.findOne({ ...scope, regNo: exactContextRegex(studentRegNo) });
+          // Team members may come from other programmes; match the regNo within the year
+          const [student] = await Student.find({ regNo: exactContextRegex(studentRegNo), ...(scope.academicYear ? { academicYear: scope.academicYear } : {}) }).select("_id").limit(1);
           if (!student) throw new Error(`Student ${studentRegNo} not found`);
           const matches = await Project.find({ ...scope, name: exactContextRegex(projectName), status: { $ne: "archived" } }).limit(2);
           if (matches.length > 1) throw new Error("Project title matches multiple contexts. Select school, programme and year or identify its student.");

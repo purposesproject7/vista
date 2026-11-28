@@ -1,5 +1,5 @@
 import { validateStudentAssignment } from "../utils/assignmentContext.js";
-import { academicContextPlugin, contextError } from "../utils/academicContext.js";
+import { academicContextPlugin, contextError, contextFields, contextValue, escapeRegex, readMasterContext } from "../utils/academicContext.js";
 import mongoose from "mongoose";
 
 const studentSchema = new mongoose.Schema(
@@ -72,18 +72,65 @@ const studentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-studentSchema.index({ regNo: 1, academicYear: 1 }, { unique: true });
-studentSchema.index({ school: 1, program: 1, academicYear: 1 });
-studentSchema.index({ emailId: 1 }, { unique: true });
+// One record per registration number and academic context. A student may hold
+// several (e.g. CSE in one year, Mechanical the next, or two programmes in one
+// year); together they are one person sharing a regNo, email and password.
+studentSchema.index({ regNo: 1, school: 1, program: 1, academicYear: 1 }, { unique: true });
+studentSchema.index({ emailId: 1, school: 1, program: 1, academicYear: 1 }, { unique: true });
+studentSchema.index({ regNo: 1 });
+studentSchema.index({ emailId: 1 });
 
-// regNo is unique per academic year, not globally. Never select an arbitrary
-// semester for reads or mutations when the same registration number repeats.
+// Never select an arbitrary record when a regNo or email spans several
+// contexts: callers must give the full context or the student ID.
 studentSchema.pre(['findOne', 'findOneAndUpdate', 'updateOne', 'deleteOne', 'findOneAndDelete'], async function() {
   const query = this.getFilter();
-  if (query._id || query.academicYear || (!query.regNo && !query.emailId)) return;
+  if (query._id || contextFields.every(field => query[field]) || (!query.regNo && !query.emailId)) return;
   const matches = await this.model.collection.find(query).project({ _id: 1 }).limit(2).toArray();
-  if (matches.length > 1) throw contextError('Student identity spans multiple academic years. Select the academic year or use the student ID.');
+  if (matches.length > 1) throw contextError('Student identity spans multiple academic contexts. Select the school, programme and academic year or use the student ID.');
 });
+
+// Records of one person stay consistent: an email belongs to one regNo, a new
+// record inherits the existing password, and password changes reach every record.
+studentSchema.pre('validate', async function() {
+  if (!this.isNew && !this.isModified('emailId') && !this.isModified('regNo')) return;
+  const email = new RegExp(`^${escapeRegex(this.emailId)}$`, 'i');
+  const clash = await this.constructor.collection.findOne({ emailId: email, regNo: { $ne: this.regNo }, _id: { $ne: this._id } }, { projection: { regNo: 1 } });
+  if (clash) throw contextError(`Email ${this.emailId} already belongs to registration number ${clash.regNo}.`);
+  if (!this.isNew) return;
+  const sibling = await this.constructor.collection.findOne({ regNo: this.regNo, _id: { $ne: this._id } }, { projection: { password: 1, isDefaultPassword: 1 } });
+  if (sibling) {
+    this.password = sibling.password;
+    this.isDefaultPassword = sibling.isDefaultPassword;
+    this.$locals.linkedRecord = true; // credentials already issued
+  }
+});
+studentSchema.pre('save', function() {
+  this.$locals.syncPassword = !this.isNew && this.isModified('password');
+});
+studentSchema.post('save', async function() {
+  if (!this.$locals.syncPassword) return;
+  await this.constructor.collection.updateMany({ regNo: this.regNo, _id: { $ne: this._id } }, { $set: { password: this.password, isDefaultPassword: this.isDefaultPassword } });
+});
+
+/**
+ * The record a student signs in to when their email spans several contexts:
+ * the current academic year first, then one in an active team, then the newest.
+ */
+studentSchema.statics.findAccount = async function(emailId, { withPassword = false } = {}) {
+  const records = await this.find({ emailId: new RegExp(`^${escapeRegex(String(emailId).trim())}$`, 'i') }).select(withPassword ? '+password' : '');
+  if (records.length < 2) return records[0] || null;
+  const master = await readMasterContext();
+  const currentYear = (master.academicYears || []).find(year => year.isCurrent)?.year;
+  const inTeam = new Set((await (this.db.models.Project?.collection.find({ students: { $in: records.map(r => r._id) }, status: 'active' }).project({ students: 1 }).toArray() || []))
+    .flatMap(project => project.students.map(String)));
+  const rank = record => [record.isActive ? 1 : 0, contextValue(record.academicYear) === contextValue(currentYear) ? 1 : 0, inTeam.has(String(record._id)) ? 1 : 0, record.createdAt?.getTime() || 0];
+  const byRank = (a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    const i = x.findIndex((value, k) => value !== y[k]);
+    return i < 0 ? 0 : y[i] - x[i];
+  };
+  return records.sort(byRank)[0];
+};
 
 studentSchema.plugin(academicContextPlugin);
 studentSchema.pre("validate", validateStudentAssignment);
