@@ -591,7 +591,13 @@ export class ReportService {
             return contextFields.map(field => contextValue(context[field])).join('|');
         };
         const students = new Map(studentRows.map(student => [String(student._id), student]));
-        const contexts = new Set(studentRows.map(key));
+        // A mark is graded on its team's rubric (the evaluation context), which may
+        // belong to another programme than the student's. No team: home context.
+        const projectIds = [...new Set(marks.map(mark => String(mark.project?._id || mark.project || '')).filter(Boolean))];
+        const projects = new Map((projectIds.length ? await Project.find({ _id: { $in: projectIds } }).select('school program academicYear').lean() : [])
+            .map(project => [String(project._id), project]));
+        const evaluationContext = mark => projects.get(String(mark.project?._id || mark.project)) || students.get(String(mark.student?._id || mark.student));
+        const contexts = new Set(marks.map(evaluationContext).filter(Boolean).map(key));
         const schemas = new Map();
         for (const schema of await MarkingSchema.find({}).lean()) {
             const schemaKey = key(schema);
@@ -600,8 +606,8 @@ export class ReportService {
             schemas.set(schemaKey, schema);
         }
         for (const mark of marks) {
-            const student = students.get(String(mark.student?._id || mark.student));
-            const schema = student && schemas.get(key(student));
+            const context = evaluationContext(mark);
+            const schema = context && schemas.get(key(context));
             if (schema) mark.reviewType = resolveReview(schema.reviews, mark.reviewType)?.reviewName || mark.reviewType;
         }
     }

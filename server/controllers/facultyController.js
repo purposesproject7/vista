@@ -481,9 +481,10 @@ export async function createRequest(req, res) {
       facultyType,
       student,
       project,
+      // The team's evaluation context: its coordinator owns the review windows
       academicYear: studentDoc.academicYear,
-      school: studentDoc.school,
-      program: studentDoc.program, // Explicitly ensure this comes from student
+      school: assignedProject.school,
+      program: assignedProject.program,
       reviewType,
       requestType,
       reason,

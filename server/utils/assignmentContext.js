@@ -4,14 +4,19 @@ const sameContext = (left, right, master) => {
   const b = canonicalContext(right, master, { strict: false });
   return contextFields.every(field => contextValue(a[field]) === contextValue(b[field]));
 };
+// Teams may mix schools/programmes: members only share the team's academic year.
+// The team's own school/programme is the evaluation context for every member.
+const sameYear = (left, right, master) =>
+  contextValue(canonicalContext({ academicYear: left.academicYear }, master, { strict: false }).academicYear) ===
+  contextValue(canonicalContext({ academicYear: right.academicYear }, master, { strict: false }).academicYear);
 
 export async function validateStudentAssignment() {
-  if (this.isNew || !contextFields.some(field => this.isModified(field))) return;
+  if (this.isNew || !this.isModified('academicYear')) return;
   const Project = this.constructor.db.models.Project;
   if (!Project) return;
   const master = await readMasterContext();
   const projects = await Project.collection.find({ students: this._id, status: 'active' }).toArray();
-  if (projects.some(project => !sameContext(this, project, master))) throw new Error("Student context must match the active project. Move the team through an explicit context migration rather than changing one member's programme/year.");
+  if (projects.some(project => !sameYear(this, project, master))) throw new Error("Student academic year must match the active project. Move the team through an explicit migration rather than changing one member's year.");
 }
 
 export async function validateProjectAssignments() {
@@ -23,7 +28,7 @@ export async function validateProjectAssignments() {
   if (new Set(studentIds.map(String)).size !== studentIds.length) throw new Error('A student cannot occur twice in a project.');
   if (Student && studentIds.length) {
     const students = await Student.collection.find({ _id: { $in: studentIds } }).toArray();
-    if (students.length !== studentIds.length || students.some(student => !sameContext(student, this, master))) throw new Error('Every project member must exist in the same school, programme and academic year.');
+    if (students.length !== studentIds.length || students.some(student => !sameYear(student, this, master))) throw new Error('Every project member must exist in the same academic year as the project.');
   }
   const panelIds = [this.panel, ...(this.reviewPanels || []).map(assignment => assignment.panel)].filter(Boolean).map(panel => panel._id || panel);
   if (Panel && panelIds.length) {

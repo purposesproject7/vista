@@ -638,7 +638,7 @@ export class ProjectService {
           }
 
           const studentContext = canonicalContext(student, batchMaster);
-          if (studentContext.school !== projectContext.school || studentContext.program !== projectContext.program || studentContext.academicYear !== pYear) throw new Error(`Student ${regNo} does not belong to the project's academic context.`);
+          if (studentContext.academicYear !== pYear) throw new Error(`Student ${regNo} does not belong to the project's academic year.`);
           studentIds.push(student._id);
         }
 
@@ -855,7 +855,7 @@ export class ProjectService {
       }
 
       const studentContext = canonicalContext(student, master);
-      if (studentContext.school !== projectSchool || studentContext.program !== projectProgram || contextValue(studentContext.academicYear) !== contextValue(projectAcademicYear)) throw new Error(`Student ${regNo} does not belong to the project's academic context.`);
+      if (contextValue(studentContext.academicYear) !== contextValue(projectAcademicYear)) throw new Error(`Student ${regNo} does not belong to the project's academic year.`);
       studentIds.push(student._id);
     }
 

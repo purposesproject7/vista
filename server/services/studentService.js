@@ -19,6 +19,32 @@ function generateDefaultPassword() {
 }
 
 export class StudentService {
+  static contextOf(record) {
+    return { school: record.school, program: record.program, academicYear: record.academicYear };
+  }
+
+  /**
+   * Marking schemas for the given contexts; `get(record)` finds the schema of
+   * any record (student, project, schema) by its canonical context.
+   */
+  static async schemasByContext(records) {
+    const master = await readMasterContext();
+    const key = record => {
+      const canonical = canonicalContext(record, master, { strict: false });
+      return contextFields.map(field => contextValue(canonical[field])).join('|');
+    };
+    const contexts = new Map(records.map(record => [key(record), this.contextOf(record)]));
+    const byKey = new Map();
+    if (contexts.size) {
+      for (const schema of await MarkingSchema.find({ $or: [...contexts.values()] }).lean()) {
+        const schemaKey = key(schema);
+        if (byKey.has(schemaKey)) throw contextError('Conflicting marking schemas exist for an academic context.');
+        byKey.set(schemaKey, schema);
+      }
+    }
+    return { get: record => byKey.get(key(record)) };
+  }
+
   /**
    * Get student by registration number
    */
@@ -38,15 +64,27 @@ export class StudentService {
       return null;
     }
 
-    // Fetch schema map for accurate review processing
+    // Find active project for this student
+    const project = await Project.findOne({
+      students: student._id,
+      status: "active"
+    })
+      .populate("guideFaculty", "name")
+      .populate({
+        path: "panel",
+        select: "panelName members",
+        populate: {
+          path: "members.faculty",
+          select: "name"
+        }
+      })
+      .lean();
+
+    // Fetch the rubric of the team's evaluation context (home context if no team)
     let reviewTypes = null;
     let schemaReviews = [];
     try {
-      const schema = await MarkingSchema.findOne({
-        school: student.school,
-        program: student.program,
-        academicYear: student.academicYear
-      }).lean();
+      const schema = await MarkingSchema.findOne(this.contextOf(project || student)).lean();
       if (schema && schema.reviews) {
         schemaReviews = schema.reviews;
         reviewTypes = new Map();
@@ -63,22 +101,6 @@ export class StudentService {
 
     // Process Maps to Objects
     const processedStudent = this.processStudentData(student, reviewTypes, schemaReviews);
-
-    // Find active project for this student
-    const project = await Project.findOne({
-      students: student._id,
-      status: "active"
-    })
-      .populate("guideFaculty", "name")
-      .populate({
-        path: "panel",
-        select: "panelName members",
-        populate: {
-          path: "members.faculty",
-          select: "name"
-        }
-      })
-      .lean();
 
     // Add guide and panel details AND project info
     // Also attach teammates for the details modal
@@ -149,22 +171,6 @@ export class StudentService {
       }
     } catch (e) { /* non-fatal – best-effort validation */ }
 
-
-    // Each student uses their own context's rubric. Combining review IDs from
-    // different programmes/years would attach the wrong components and roles.
-    const master = await readMasterContext();
-    const schemaQuery = buildCoordinatorFilterQuery(filters, `${CONTEXT}:SchemaLookup`).query;
-    const schemas = await MarkingSchema.find(schemaQuery).lean();
-    const key = record => {
-      const canonical = canonicalContext(record, master, { strict: false });
-      return contextFields.map(field => contextValue(canonical[field])).join('|');
-    };
-    const schemasByContext = new Map();
-    for (const schema of schemas) {
-      const schemaKey = key(schema);
-      if (schemasByContext.has(schemaKey)) throw contextError('Conflicting marking schemas exist for an academic context.');
-      schemasByContext.set(schemaKey, schema);
-    }
 
     // Fetch students with populated marks
     const students = await Student.find(query)
@@ -242,6 +248,7 @@ export class StudentService {
           }
 
           studentProjectMap[studentIdStr] = {
+            context: { school: project.school, program: project.program, academicYear: project.academicYear },
             guide: project.guideFaculty ? project.guideFaculty.name : "N/A",
             panelMember: panelMembers,
             projectTitle: project.name || null,
@@ -252,10 +259,16 @@ export class StudentService {
       });
     }
 
+    // Each student is graded on their team's rubric (the evaluation context),
+    // which may belong to another programme or school than the student's own.
+    // Students without a team fall back to their home context's rubric.
+    const evaluationContext = student => studentProjectMap[student._id.toString()]?.context || student;
+    const schemasByContext = await this.schemasByContext(students.map(evaluationContext));
+
     return students.map((student) => {
       const projectDetails = studentProjectMap[student._id.toString()] || {};
       return {
-        ...this.processStudentData(student, null, schemasByContext.get(key(student))?.reviews || []),
+        ...this.processStudentData(student, null, schemasByContext.get(evaluationContext(student))?.reviews || []),
         guide: projectDetails.guide || "N/A",
         panelMember: projectDetails.panelMember || "N/A",
         projectTitle: projectDetails.projectTitle,
@@ -714,7 +727,7 @@ export class StudentService {
   }
 
   /**
-   * Get marking schema for student's school/department
+   * Get marking schema for the student's evaluation context (their team's)
    */
   static async getMarkingSchemaForStudent(regNo) {
     const student = await Student.findOne({ regNo });
@@ -723,15 +736,13 @@ export class StudentService {
       throw new Error("Student not found.");
     }
 
-    const schema = await MarkingSchema.findOne({
-      school: student.school,
-      program: student.program,
-      academicYear: student.academicYear,
-    }).lean();
+    // Graded on the team's rubric, which may be another programme's
+    const project = await Project.findOne({ students: student._id, status: "active" }).select("school program academicYear").lean();
+    const schema = await MarkingSchema.findOne(this.contextOf(project || student)).lean();
 
     if (!schema) {
       throw new Error(
-        "Marking schema not found for student's academic context."
+        "Marking schema not found for the student's evaluation context."
       );
     }
 

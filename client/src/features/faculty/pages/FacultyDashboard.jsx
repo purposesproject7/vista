@@ -34,12 +34,6 @@ const FacultyDashboard = () => {
 
     // Filter State
     const [filters, setFilters] = useState({ year: '', school: '', program: '', role: 'guide' });
-    const [filterOptions, setFilterOptions] = useState({
-        years: [],
-        schools: [],
-        programs: [],
-        roles: ['guide', 'panel']
-    });
 
     const {
         configuredReviews,
@@ -64,32 +58,17 @@ const FacultyDashboard = () => {
                 const response = await api.get('/faculty/master-data');
                 const data = response.data.data;
 
-                // Process Master Data
-                // Process Master Data
-                const years = data.academicYears.filter(y => y.isActive).map(y => y.year);
+                // Starting hints only: the context selector moves to a context
+                // where this faculty actually has teams.
                 const schools = data.schools.filter(s => s.isActive).map(s => s.code);
-                const allPrograms = data.programs.filter(p => p.isActive).map(p => ({
-                    name: p.name,
-                    code: p.code,
-                    school: p.school
-                }));
-
                 const ownSchool = data.schools.find(s => [s.code, s.name].some(v => String(v).trim().toLowerCase() === String(authUser?.school).trim().toLowerCase()));
                 const initialSchool = ownSchool?.code || schools[0] || '';
-                const initialPrograms = allPrograms.filter(p => p.school === initialSchool);
-
-                setFilterOptions({
-                    years,
-                    schools,
-                    programs: initialPrograms,
-                    allPrograms,
-                    roles: ['guide', 'panel']
-                });
+                const initialPrograms = data.programs.filter(p => p.isActive && p.school === initialSchool);
 
                 // Set defaults if available
                 setFilters(prev => ({
                     ...prev,
-                    year: data.academicYears.find(y => y.isActive && y.isCurrent)?.year || years[0] || '',
+                    year: data.academicYears.find(y => y.isActive && y.isCurrent)?.year || '',
                     school: initialSchool,
                     program: getDefaultProgram(initialPrograms, authUser?.program),
                     role: 'guide'
@@ -103,22 +82,6 @@ const FacultyDashboard = () => {
 
         fetchFilters();
     }, [authUser?.school, authUser?.program]);
-
-    // Update programs when school changes
-    useEffect(() => {
-        if (filterOptions.allPrograms) {
-            const relevantPrograms = filterOptions.allPrograms.filter(p => p.school === filters.school);
-            setFilterOptions(prev => ({
-                ...prev,
-                programs: relevantPrograms
-            }));
-
-            // Reset program selection if current selection is invalid for new school
-            // Default to first program of the new school
-            const defaultProgram = getDefaultProgram(relevantPrograms, authUser?.program);
-            setFilters(prev => relevantPrograms.some(p => p.name === prev.program) ? prev : ({ ...prev, program: defaultProgram }));
-        }
-    }, [filters.school, filterOptions.allPrograms, authUser?.program]);
 
     const [isMarkingOpen, setIsMarkingOpen] = useState(false);
     const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
@@ -178,7 +141,6 @@ const FacultyDashboard = () => {
                             className="flex-1"
                             currentFilters={filters}
                             onFilterChange={(newFilters) => setFilters(newFilters)}
-                            lockedSchool={filters.school || authUser?.school} // Lock to user school
                         />
 
                         {/* Role Selector Card */}

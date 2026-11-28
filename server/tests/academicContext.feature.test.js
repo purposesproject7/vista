@@ -17,7 +17,7 @@ import { expandContextQuery } from '../utils/academicContext.js';
 import { findRequestedAssignment } from '../middlewares/rbac.js';
 import { normalizeReviewName, reviewNamesMatch, resolveReview } from '../utils/reviewIdentity.js';
 import * as clientReviews from '../../client/src/shared/utils/reviewHelpers.js';
-import { programsForSchool, normalizeMasterData } from '../../client/src/shared/utils/academicContext.js';
+import { programsForSchool, normalizeMasterData, facultyContextOptions } from '../../client/src/shared/utils/academicContext.js';
 import { openDb, hashedPassword, startServer, call, shutdown } from './harness.js';
 const ctx = { school: 'School of Computing', program: 'B.Tech', academicYear: 'Fall Semester 2099-2100' };
 const otherYear = 'Fall Semester 2098-2099';
@@ -207,7 +207,7 @@ test('read-only audit reports legacy mismatches without changing records', async
   const Marks = (await import('../models/marksSchema.js')).default;
   const legacy = await Marks.collection.insertOne({ ...ctx, program: 'IDP', student: student._id, project: team._id, faculty: main._id, facultyType: 'panel', reviewType: 'Review 1', totalMarks: 5, maxTotalMarks: 20 });
   const before = await Marks.collection.countDocuments();
-  assert.ok((await auditAcademicContext()).issues['Marks.studentContextMismatch'] >= 1);
+  assert.ok((await auditAcademicContext()).issues['Marks.projectContextMismatch'] >= 1);
   assert.equal(await Marks.collection.countDocuments(), before);
   assert.equal((await Marks.collection.findOne({ _id: legacy.insertedId })).program, 'IDP');
 });
@@ -247,13 +247,13 @@ test('dual-role faculty evaluation respects the explicitly selected role', async
   assert.equal((await getFacultyTypeForProject(guide._id, team._id, 'Review 5', 'guide')).facultyType, 'guide');
 });
 
-test('ordinary student edits cannot leave one member in another programme', async () => {
-  const current = await Student.findById(student._id); current.program = 'B.Tech CSE';
-  await assert.rejects(current.save(), /must match the active project/);
+test('ordinary student edits cannot move one member into another year', async () => {
+  const current = await Student.findById(student._id); current.academicYear = otherYear;
+  await assert.rejects(current.save(), /academic year must match the active project/);
 });
-test('project writes reject foreign-context members and panels', async () => {
-  const foreign = await Student.findOne({ regNo: 'OTHER' });
-  await assert.rejects(Project.create({ ...ctx, name: 'Invalid Team', students: [foreign._id], guideFaculty: guide._id, type: 'software', teamSize: 1 }), /Every project member/);
+test('project writes reject other-year members and foreign-context panels', async () => {
+  const prior = await Student.create({ ...ctx, academicYear: otherYear, name: 'Prior', regNo: 'PRIOR_YEAR', emailId: 'prior@vitstudent.ac.in', password });
+  await assert.rejects(Project.create({ ...ctx, name: 'Invalid Team', students: [prior._id], guideFaculty: guide._id, type: 'software', teamSize: 1 }), /same academic year/);
   const priorPanel = await Panel.findOne({ panelName: 'Prior Panel' });
   const current = await Project.findById(team._id); current.panel = priorPanel._id;
   await assert.rejects(current.save({ validateBeforeSave: false }), /Project panels/);
@@ -269,4 +269,42 @@ test('panel reports include employee-only members and count the actual review-sp
   const override = statuses.find(row => row.panelName === 'Override');
   assert.equal(override.totalProjects, 1); assert.equal(override.marksSubmitted, 1); assert.equal(override.pending, 0); assert.equal(override.status, 'Completed');
   assert.equal(statuses.find(row => row.panelName === 'Main').marksSubmitted, 0);
+});
+
+test('mixed-programme teams: a member from another school is graded on the team rubric', async () => {
+  const { StudentService: Students } = await import('../services/studentService.js');
+  const foreign = await Student.findOne({ regNo: 'OTHER' }); // Other School · B.Tech, same year
+  const current = await Project.findById(team._id);
+  current.students.push(foreign._id); current.teamSize = 2;
+  await current.save(); // same year, so a cross-school member is accepted
+
+  const res = await call('replacement', 'POST', '/faculty/marks', payload('Review III', { student: String(foreign._id) }));
+  assert.equal(res.status, 201, res.body.message);
+  // Stored under the team's evaluation context, validated on the team's components
+  assert.equal(res.body.data.school, ctx.school); assert.equal(res.body.data.program, ctx.program);
+
+  // The student's home coordinator still lists them, with reviews from the team rubric
+  const [listed] = (await Students.getFilteredStudents({ school: 'OTHER', program: 'B.TECH', academicYear: ctx.academicYear })).filter(s => s.regNo === 'OTHER');
+  assert.ok(listed, 'listed under the home context');
+  assert.equal((await Student.findById(foreign._id)).school, 'Other School');
+  assert.equal(String((await Students.getMarkingSchemaForStudent('OTHER'))._id), String(schema._id));
+});
+
+test('faculty context options follow the teams, not the faculty department', () => {
+  const schools = [{ code: 'SCOPE', name: ctx.school }, { code: 'SMEC', name: 'Mechanical' }];
+  const guideTeams = [{ school: ctx.school, program: 'B.Tech CSE', academicYear: ctx.academicYear }];
+  const panelTeams = [
+    { school: 'Mechanical', program: 'B.Tech Mech', academicYear: ctx.academicYear },
+    { school: 'Mechanical', program: 'B.Tech Mech', academicYear: otherYear },
+  ];
+  // A SCOPE faculty sitting on an SMEC panel gets SMEC in Panel mode
+  const panel = facultyContextOptions(panelTeams, schools, { school: 'SCOPE', program: 'B.Tech CSE', year: ctx.academicYear });
+  assert.deepEqual(panel.schools, [{ value: 'SMEC', label: 'Mechanical' }]);
+  assert.deepEqual(panel.resolved, { school: 'SMEC', program: 'B.Tech Mech', year: ctx.academicYear });
+  assert.equal(panel.years.length, 2);
+  // Switching back to Guide resolves to the guided context; aliases collapse
+  const guide = facultyContextOptions([...guideTeams, { ...guideTeams[0], school: 'scope' }], schools, panel.resolved);
+  assert.deepEqual(guide.resolved, { school: 'SCOPE', program: 'B.Tech CSE', year: ctx.academicYear });
+  assert.equal(guide.schools.length, 1);
+  assert.deepEqual(facultyContextOptions([], schools, {}).resolved, { school: '', program: '', year: '' });
 });
