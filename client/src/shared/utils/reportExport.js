@@ -1,0 +1,97 @@
+import * as XLSX from 'xlsx';
+
+const processTimeSheetData = (data, workbook, utils) => {
+    if (!data || !data.logs) return;
+
+    const { summary, logs } = data;
+
+    // 1. Summary Sheet
+    if (summary && summary.length > 0) {
+        const summarySheet = utils.json_to_sheet(summary);
+        utils.book_append_sheet(workbook, summarySheet, "Summary");
+    }
+
+    // 2. Group by School
+    const schools = new Map();
+    logs.forEach(log => {
+        const schoolName = log.school || "Unknown";
+        if (!schools.has(schoolName)) schools.set(schoolName, []);
+
+        // Clean up log object for display
+        const { school: _school, program, ...displayLog } = log;
+        schools.get(schoolName).push({
+            ...displayLog,
+            Program: program // Add program back as column
+        });
+    });
+
+    // 3. Create Sheet per School
+    schools.forEach((schoolLogs, schoolName) => {
+        // Sanitize sheet name (max 31 chars)
+        const baseName = schoolName.replace(/[:/\\?*[\]]/g, "").substring(0, 31) || "School";
+        let sheetName = baseName;
+        for (let index = 2; workbook.SheetNames.some(name => name.toLowerCase() === sheetName.toLowerCase()); index++) {
+            const suffix = ` (${index})`;
+            sheetName = baseName.slice(0, 31 - suffix.length) + suffix;
+        }
+        const sheet = utils.json_to_sheet(schoolLogs);
+        utils.book_append_sheet(workbook, sheet, sheetName);
+    });
+};
+
+export function buildReportWorkbook(type, data) {
+    const workbook = XLSX.utils.book_new();
+    const appendSheet = (name, rows) => {
+        const sheet = rows.length
+            ? XLSX.utils.json_to_sheet(rows)
+            : XLSX.utils.aoa_to_sheet([['No records found']]);
+        XLSX.utils.book_append_sheet(workbook, sheet, name);
+    };
+
+    if (type === 'master-report') {
+        for (const name of ['Students', 'Faculty', 'Projects', 'Marks', 'Panels']) {
+            appendSheet(name, data[name.toLowerCase()] || []);
+        }
+    } else if (type === 'faculty-time-sheet') {
+        processTimeSheetData(data, workbook, XLSX.utils);
+    } else if (Array.isArray(data)) {
+        appendSheet('Report Data', data);
+    } else {
+        appendSheet('Data', Object.keys(data).length ? [data] : []);
+    }
+    return workbook;
+}
+
+export async function downloadReportArchive(reports, fetchReport, filters, onProgress) {
+    const { zip } = await import('fflate');
+    const files = {};
+    // Fetch sequentially so one click does not run every report query at once.
+    for (const [index, report] of reports.entries()) {
+        onProgress(index + 1, reports.length);
+        try {
+            const response = await fetchReport(report.id, filters);
+            if (!response.success || !response.data) {
+                throw new Error(response.message || 'No data received');
+            }
+            const workbook = buildReportWorkbook(report.id, response.data);
+            // XLSX files are already compressed.
+            files[`${report.id}.xlsx`] = new Uint8Array(
+                XLSX.write(workbook, { bookType: 'xlsx', type: 'array', compression: true })
+            );
+        } catch (error) {
+            throw new Error(`Could not export ${report.name}: ${error.response?.data?.message || error.message}`);
+        }
+    }
+
+    const archive = await new Promise((resolve, reject) => {
+        zip(files, { level: 0 }, (error, data) => error ? reject(error) : resolve(data));
+    });
+    const url = URL.createObjectURL(new Blob([archive], { type: 'application/zip' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `vista-reports_${new Date().toISOString().slice(0, 10)}.zip`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

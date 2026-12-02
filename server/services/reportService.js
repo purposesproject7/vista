@@ -57,14 +57,14 @@ export class ReportService {
         const facultyQuery = await this._buildFacultyQuery(filters);
 
         const [students, faculty, projects, marks, panels] = await Promise.all([
-            Student.find(baseQuery).lean(),
-            Faculty.find(facultyQuery).lean(),
-            Project.find(baseQuery).populate("guideFaculty").populate("panel").lean(),
+            Student.find(baseQuery).select("-password -passwordResetToken -passwordResetExpires").lean(),
+            Faculty.find(facultyQuery).select("-password").lean(),
+            Project.find(baseQuery).populate("guideFaculty", "-password").populate("panel").lean(),
             Marks.find(marksQuery)
                 .populate("student", "name regNo school program academicYear")
                 .populate("project", "name")
                 .lean(),
-            Panel.find(baseQuery).populate("members.faculty").lean(),
+            Panel.find(baseQuery).populate("members.faculty", "-password").lean(),
         ]);
 
         const formattedMarks = marks.map(m => {

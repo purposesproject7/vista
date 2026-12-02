@@ -1181,41 +1181,6 @@ export async function getAllPanelsWithProjects(req, res) {
   }
 }
 
-export async function markAsBestProject(req, res) {
-  try {
-    const { id } = req.params;
-    const project = await Project.findById(id);
-
-    if (!project) {
-      return res.status(404).json({
-        success: false,
-        message: "Project not found.",
-      });
-    }
-
-    project.bestProject = !project.bestProject;
-    await project.save();
-
-    logger.info("project_marked_best", {
-      projectId: id,
-      bestProject: project.bestProject,
-      updatedBy: req.user._id,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: `Project ${project.bestProject ? "marked" : "unmarked"
-        } as best project.`,
-      data: { bestProject: project.bestProject },
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
-  }
-}
-
 /**
  * Create project (admin)
  */

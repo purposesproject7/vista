@@ -252,7 +252,7 @@ test('ordinary student edits cannot move one member into another year', async ()
   await assert.rejects(current.save(), /academic year must match the active project/);
 });
 test('project writes reject other-year members and foreign-context panels', async () => {
-  const prior = await Student.create({ ...ctx, academicYear: otherYear, name: 'Prior', regNo: 'PRIOR_YEAR', emailId: 'prior@vitstudent.ac.in', password });
+  const prior = await Student.create({ ...ctx, academicYear: otherYear, name: 'Prior', regNo: 'PRIOR_YEAR', emailId: 'prior-year@vitstudent.ac.in', password });
   await assert.rejects(Project.create({ ...ctx, name: 'Invalid Team', students: [prior._id], guideFaculty: guide._id, type: 'software', teamSize: 1 }), /same academic year/);
   const priorPanel = await Panel.findOne({ panelName: 'Prior Panel' });
   const current = await Project.findById(team._id); current.panel = priorPanel._id;

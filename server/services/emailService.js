@@ -6,27 +6,42 @@ export class EmailService {
    * Create email transporter
    */
   static createTransporter() {
-    const emailUser = process.env.EMAIL_USER;
-    const emailPass = process.env.EMAIL_PASS;
-
-    if (!emailUser || !emailPass) {
+    const { EMAIL_USER: user, EMAIL_PASS: pass, SMTP_HOST: host } = process.env;
+    const secure = process.env.SMTP_SECURE === "true";
+    if ((!host && (!user || !pass)) || (host && Boolean(user) !== Boolean(pass))) {
       throw new Error("Email credentials not configured");
     }
-
-    // Sanitize password by removing spaces (common issue with copy-paste)
-    const sanitizedPass = emailPass.replace(/\s+/g, "");
+    if (!this.senderAddress()) throw new Error("Email sender not configured");
 
     return nodemailer.createTransport({
-      service: "Gmail",
-      auth: {
-        user: emailUser,
-        pass: sanitizedPass,
-      },
-      // Add timeouts to prevent hanging
+      ...(host ? {
+        host,
+        port: Number(process.env.SMTP_PORT || (secure ? 465 : 587)),
+        secure,
+        requireTLS: process.env.SMTP_REQUIRE_TLS === "true",
+      } : { service: "Gmail" }),
+      ...(user && pass ? { auth: { user, pass: host ? pass : pass.replace(/\s+/g, "") } } : {}),
       connectionTimeout: 10000,
       greetingTimeout: 10000,
       socketTimeout: 10000,
     });
+  }
+
+  static senderAddress() {
+    const { EMAIL_FROM, EMAIL_USER } = process.env;
+    return EMAIL_FROM || (EMAIL_USER ? `VIT Faculty Portal <${EMAIL_USER}>` : "");
+  }
+
+  static async sendFacultyEmail(to, subject, text) {
+    if (!to) throw new Error("The faculty member has no email address");
+    const info = await this.createTransporter().sendMail({
+      from: this.senderAddress(),
+      to: { address: to },
+      subject,
+      text,
+    });
+    if (!info.accepted?.length) throw new Error("The mail server did not accept the recipient");
+    return info;
   }
 
   /**
@@ -104,7 +119,7 @@ export class EmailService {
       `;
 
       const mailOptions = {
-        from: `VIT Faculty Portal <${process.env.EMAIL_USER}>`,
+        from: this.senderAddress(),
         to: emailId,
         subject: "Password Reset OTP - VIT Faculty Portal",
         html: htmlContent,
@@ -197,7 +212,7 @@ export class EmailService {
       `;
 
       await transporter.sendMail({
-        from: `VIT Faculty Portal <${process.env.EMAIL_USER}>`,
+        from: this.senderAddress(),
         to: emailId,
         subject: "Password Changed - VIT Faculty Portal",
         html: htmlContent,
@@ -293,7 +308,7 @@ export class EmailService {
       `;
 
       const info = await transporter.sendMail({
-        from: `${portalName} <${process.env.EMAIL_USER}>`,
+        from: this.senderAddress(),
         to: emailId,
         subject: `Welcome to ${portalName}`,
         html: htmlContent,
@@ -382,7 +397,7 @@ export class EmailService {
         const chunk = recipientEmails.slice(i, i + chunkSize);
 
         await transporter.sendMail({
-          from: `VIT Faculty Portal <${process.env.EMAIL_USER}>`,
+          from: this.senderAddress(),
           bcc: chunk, // Use BCC for privacy
           subject: subject || "New Broadcast Message",
           html: htmlContent,
@@ -441,7 +456,7 @@ export class EmailService {
       `;
 
       await transporter.sendMail({
-        from: `VIT Faculty Portal <${process.env.EMAIL_USER}>`,
+        from: this.senderAddress(),
         to: guideEmail,
         subject: "Urgent: Duplicate Project Conflicts Detected",
         html: htmlContent,
@@ -577,7 +592,7 @@ export class EmailService {
       `;
 
       const mailOptions = {
-        from: `VIT Faculty Portal <${process.env.EMAIL_USER}>`,
+        from: this.senderAddress(),
         to: guideEmail,
         replyTo: uploaderEmail, // Set reply-to as uploader's email
         subject: "Action Required: Project Upload Errors",

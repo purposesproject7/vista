@@ -6,6 +6,7 @@ import Student from "../models/studentSchema.js";
 import Faculty from "../models/facultySchema.js";
 import Panel from "../models/panelSchema.js";
 import ProgramConfig from "../models/programConfigSchema.js";
+import { applyBestProjectSelections } from "./bestProjectService.js";
 import { logger } from "../utils/logger.js";
 import { readMasterContext, canonicalContext, contextValue } from "../utils/academicContext.js";
 
@@ -29,7 +30,7 @@ export class ProjectService {
     if (filters.guideFaculty) query.guideFaculty = filters.guideFaculty;
     if (filters.panel) query.panel = filters.panel;
 
-    return await Project.find(query)
+    const projects = await Project.find(query)
       .populate("students", "regNo name emailId")
       .populate("guideFaculty", "name employeeId emailId")
       .populate({
@@ -49,6 +50,7 @@ export class ProjectService {
         },
       })
       .lean();
+    return applyBestProjectSelections(projects);
   }
 
   /**
@@ -1346,39 +1348,6 @@ export class ProjectService {
       panelId,
       assignedBy,
     });
-
-    return project;
-  }
-
-  /**
-   * Mark project as best project
-   */
-  static async markAsBestProject(projectId, markedBy) {
-    const project = await Project.findById(projectId);
-
-    if (!project) {
-      throw new Error("Project not found.");
-    }
-
-    project.isBestProject = !project.isBestProject;
-    project.history = project.history || [];
-    project.history.push({
-      action: project.isBestProject
-        ? "marked_as_best_project"
-        : "unmarked_as_best_project",
-      performedBy: markedBy,
-      performedAt: new Date(),
-    });
-
-    await project.save();
-
-    logger.info(
-      project.isBestProject ? "project_marked_best" : "project_unmarked_best",
-      {
-        projectId,
-        markedBy,
-      }
-    );
 
     return project;
   }

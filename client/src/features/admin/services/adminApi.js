@@ -1392,3 +1392,27 @@ export default {
   // Force PPT Approval (Super Admin Only)
   forcePPTApproval,
 };
+
+export async function fetchBestProject(departmentId, academicYear) {
+  const response = await api.get(`/admin/departments/${departmentId}/best-project`, {
+    params: { academicYear },
+  });
+  return response.data;
+}
+
+export async function saveBestProject(departmentId, academicYear, setting) {
+  const response = await api.put(`/admin/departments/${departmentId}/best-project`, setting, {
+    params: { academicYear },
+  });
+  return response.data;
+}
+
+export async function fetchMarksStatus(params, signal) {
+  const response = await api.get("/admin/marks-status", { params, signal });
+  return response.data;
+}
+
+export async function sendMarksAlert(facultyId, params) {
+  const response = await api.post(`/admin/marks-status/${facultyId}/alert`, {}, { params });
+  return response.data;
+}
