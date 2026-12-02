@@ -9,6 +9,7 @@ import GlobalErrorBoundary from "./shared/components/GlobalErrorBoundary";
 import FacultyDashboard from "./features/faculty/pages/FacultyDashboard";
 import StudentDashboard from "./features/student/pages/StudentDashboard";
 import FacultyTutorial from "./features/faculty/pages/tutorial/FacultyTutorial";
+import AcademicContextGuide from "./shared/pages/AcademicContextGuide";
 import GuideReviews from "./features/faculty/pages/GuideReviews";
 import StudentManagement from "./features/admin/pages/StudentManagement";
 import FacultyManagement from "./features/admin/pages/FacultyManagement";
@@ -282,6 +283,14 @@ function AppRoutes() {
                     </ProtectedRoute>
                   }
                 />
+                <Route
+                  path="context-guide"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <AcademicContextGuide />
+                    </ProtectedRoute>
+                  }
+                />
               </Routes>
             </AdminProvider>
           }
@@ -364,6 +373,14 @@ function AppRoutes() {
                   element={
                     <ProtectedRoute allowedRoles={["project_coordinator"]}>
                       <CoordinatorReports />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="context-guide"
+                  element={
+                    <ProtectedRoute allowedRoles={["project_coordinator"]}>
+                      <AcademicContextGuide />
                     </ProtectedRoute>
                   }
                 />

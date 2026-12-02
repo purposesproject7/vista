@@ -1,57 +1,34 @@
-/**
- * Normalize review name for comparison
- * Converts "Review II" to "review_ii" and "review_ii_7555" to "review_ii"
- * This allows flexible matching between different review name formats
- * 
- * @param {string} reviewName - The review name to normalize
- * @returns {string} Normalized review name
- */
-export const normalizeReviewName = (reviewName) => {
-    if (!reviewName) return '';
+const romanNumbers = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10, xi: 11, xii: 12 };
 
-    return reviewName
-        .toLowerCase()                    // Convert to lowercase
-        .replace(/\s+/g, '_')            // Replace spaces with underscores
-        .replace(/_+\d+$/, '')           // Remove trailing _digits (e.g., _7555)
-        .trim();
-};
+export function normalizeReviewName(value) {
+  const normalized = String(value ?? "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+  const numbered = normalized.match(/^review_?(\d+|[ivx]+)(?:_\d{4,})?$/);
+  if (numbered) return `review_${romanNumbers[numbered[1]] || Number(numbered[1]) || numbered[1]}`;
+  return normalized;
+}
 
-/**
- * Check if two review names match (flexible matching)
- * Handles cases like:
- * - "Review II" matches "review_ii_7555"
- * - "review1" matches "Review 1"
- * - "review_ii" matches "Review II"
- * 
- * @param {string} reviewName1 - First review name
- * @param {string} reviewName2 - Second review name
- * @returns {boolean} True if they match
- */
-export const reviewNamesMatch = (reviewName1, reviewName2) => {
-    if (!reviewName1 || !reviewName2) return false;
+export function reviewNamesMatch(left, right) {
+  if (!left || !right) return false;
+  if (String(left).trim() === String(right).trim()) return true;
+  // Different generated identities are different reviews, even if their labels coincide.
+  const generated = /^review_?(?:\d+|[ivx]+)_\d{4,}$/i;
+  if (generated.test(String(left)) && generated.test(String(right))) return false;
+  return normalizeReviewName(left) === normalizeReviewName(right);
+}
 
-    // First try exact match (fast path)
-    if (reviewName1 === reviewName2) return true;
+export function resolveReview(reviews, value) {
+  const exact = (reviews || []).find(review => review.reviewName === value);
+  if (exact) return exact;
+  const generated = /^review_?(?:\d+|[ivx]+)_\d{4,}$/i;
+  const matches = (reviews || []).filter(review => {
+    if (generated.test(String(value)) && generated.test(String(review.reviewName)) && review.reviewName !== value) return false;
+    return reviewNamesMatch(review.reviewName, value) || reviewNamesMatch(review.displayName, value);
+  });
+  if (matches.length > 1) throw new Error(`Ambiguous review identifier: ${value}. Use the review ID.`);
+  return matches[0];
+}
 
-    // Then try normalized match
-    const normalized1 = normalizeReviewName(reviewName1);
-    const normalized2 = normalizeReviewName(reviewName2);
-
-    return normalized1 === normalized2;
-};
-
-/**
- * Find a PPT approval status for a given review
- * Handles flexible matching of review names
- * 
- * @param {Array} pptApprovals - Array of PPT approval objects
- * @param {string} reviewId - The review ID to search for
- * @returns {Object|undefined} The matching approval object or undefined
- */
-export const findPPTApproval = (pptApprovals, reviewId) => {
-    if (!Array.isArray(pptApprovals) || !reviewId) return undefined;
-
-    return pptApprovals.find(approval =>
-        reviewNamesMatch(approval.reviewType, reviewId)
-    );
+export const findPPTApproval = (approvals, reviewId) => {
+  if (!Array.isArray(approvals) || !reviewId) return undefined;
+  return approvals.find(approval => reviewNamesMatch(approval.reviewType, reviewId));
 };

@@ -1,3 +1,4 @@
+import { resolveReview, reviewNamesMatch } from "../utils/reviewIdentity.js";
 import mongoose from "mongoose";
 import Project from "../models/projectSchema.js";
 import Panel from "../models/panelSchema.js";
@@ -9,7 +10,7 @@ import MarkingSchema from "../models/markingSchema.js";
 import Marks from "../models/marksSchema.js";
 import ProgramConfig from "../models/programConfigSchema.js";
 import { logger } from "../utils/logger.js";
-import { canAdminSchool } from "../utils/facultyHelpers.js";
+import { canAdminSchool, isMasterAdmin } from "../utils/facultyHelpers.js";
 import MasterData from "../models/masterDataSchema.js";
 import { FacultyService } from "../services/facultyService.js";
 import { PanelService } from "../services/panelService.js";
@@ -20,6 +21,7 @@ import { BroadcastService } from "../services/broadcastService.js";
 import { EmailService } from "../services/emailService.js";
 import { RequestService } from "../services/requestService.js";
 import { AccessRequestService } from "../services/accessRequestService.js";
+import { ReportService } from "../services/reportService.js";
 
 // Faculty Management
 export async function createFaculty(req, res) {
@@ -1408,7 +1410,7 @@ export async function getAllStudents(req, res) {
  */
 export async function getStudentByRegNo(req, res) {
   try {
-    const student = await StudentService.getStudentByRegNo(req.params.regNo);
+    const student = await StudentService.getStudentByRegNo(req.params.regNo, req.query.academicYear);
 
     if (!student) {
       return res.status(404).json({
@@ -1438,7 +1440,7 @@ export async function createStudent(req, res) {
       req.body;
 
     // Check if student already exists
-    const existing = await StudentService.getStudentByRegNo(regNo);
+    const existing = await StudentService.getStudentByRegNo(regNo, req.body.academicYear);
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -1456,7 +1458,7 @@ export async function createStudent(req, res) {
     );
 
     if (result.created === 1) {
-      const student = await StudentService.getStudentByRegNo(regNo);
+      const student = await StudentService.getStudentByRegNo(regNo, req.body.academicYear);
 
       res.status(201).json({
         success: true,
@@ -1573,7 +1575,8 @@ export async function updateStudent(req, res) {
     const student = await StudentService.updateStudent(
       req.params.regNo,
       req.body,
-      req.user._id
+      req.user._id,
+      req.query.academicYear || req.body.academicYear
     );
 
     res.status(200).json({
@@ -1596,7 +1599,8 @@ export async function undoStudentPAT(req, res) {
   try {
     const student = await StudentService.undoStudentPAT(
       req.params.regNo,
-      req.user._id
+      req.user._id,
+      req.query.academicYear
     );
 
     res.status(200).json({
@@ -1620,7 +1624,8 @@ export async function updateStudentMarks(req, res) {
     const student = await StudentService.updateStudentMarks(
       req.params.regNo,
       req.body.reviews,
-      req.user._id
+      req.user._id,
+      req.query.academicYear || req.body.academicYear
     );
 
     res.status(200).json({
@@ -1641,7 +1646,7 @@ export async function updateStudentMarks(req, res) {
  */
 export async function deleteStudent(req, res) {
   try {
-    await StudentService.deleteStudent(req.params.regNo, req.user._id);
+    await StudentService.deleteStudent(req.params.regNo, req.user._id, req.query.academicYear);
 
     res.status(200).json({
       success: true,
@@ -1809,6 +1814,9 @@ export async function updateComponentLibrary(req, res) {
 export async function getOverviewReport(req, res) {
   try {
     const { academicYear, school, program } = req.query;
+    const filters = await ReportService._resolveProgramFilter({ academicYear, school, program });
+    const context = ReportService._buildMatchQuery(filters);
+    const facultyQuery = await ReportService._buildFacultyQuery(filters);
 
     const [
       totalProjects,
@@ -1818,33 +1826,22 @@ export async function getOverviewReport(req, res) {
       totalPanels,
       completedProjects,
     ] = await Promise.all([
-      Project.countDocuments({ academicYear, school, program }),
+      Project.countDocuments(context),
       Project.countDocuments({
-        academicYear,
-        school,
-        program,
+        ...context,
         status: "active",
       }),
       Student.countDocuments({
-        academicYear,
-        school,
-        program,
+        ...context,
         isActive: true,
       }),
-      Faculty.countDocuments({
-        school: { $in: [school] },
-        program: { $in: [program] },
-      }),
+      Faculty.countDocuments(facultyQuery),
       Panel.countDocuments({
-        academicYear,
-        school,
-        program,
+        ...context,
         isActive: true,
       }),
       Project.countDocuments({
-        academicYear,
-        school,
-        program,
+        ...context,
         status: "completed",
       }),
     ]);
@@ -1904,7 +1901,8 @@ export async function getMarksReport(req, res) {
   try {
     const { academicYear, school, program, reviewType, projectId } = req.query;
 
-    const query = { academicYear, school, program };
+    const filters = await ReportService._resolveProgramFilter({ academicYear, school, program });
+    const query = await ReportService._buildMarksQuery(filters);
     if (reviewType) query.reviewType = reviewType;
     if (projectId) query.project = projectId;
 
@@ -2063,11 +2061,11 @@ export async function getFacultyWorkloadReport(req, res) {
   try {
     const { academicYear, school, program } = req.query;
 
-    const faculties = await Faculty.find({
-      school: { $in: [school] },
-      program: { $in: [program] },
-      role: "faculty",
-    })
+    const filters = await ReportService._resolveProgramFilter({ academicYear, school, program });
+    const context = ReportService._buildMatchQuery(filters);
+    const facultyQuery = await ReportService._buildFacultyQuery(filters);
+    const marksQuery = await ReportService._buildMarksQuery(filters);
+    const faculties = await Faculty.find({ ...facultyQuery, role: "faculty" })
       .select("name employeeId emailId")
       .lean();
 
@@ -2075,19 +2073,19 @@ export async function getFacultyWorkloadReport(req, res) {
       faculties.map(async (faculty) => {
         const [guidedProjects, panelMemberships, marksSubmitted, marksPending] =
           await Promise.all([
-            Project.countDocuments({ academicYear, guideFaculty: faculty._id }),
+            Project.countDocuments({ ...context, guideFaculty: faculty._id }),
             Panel.countDocuments({
-              academicYear,
+              ...context,
               "members.faculty": faculty._id,
               isActive: true,
             }),
             Marks.countDocuments({
-              academicYear,
+              ...marksQuery,
               faculty: faculty._id,
               isSubmitted: true,
             }),
             Marks.countDocuments({
-              academicYear,
+              ...marksQuery,
               faculty: faculty._id,
               isSubmitted: false,
             }),
@@ -2233,7 +2231,7 @@ export async function bulkAssignPanels(req, res) {
       return res.status(400).json({ success: false, message: "No assignments provided." });
     }
 
-    const result = await PanelService.bulkAssignPanelsToProjects(assignments, req.user._id);
+    const result = await PanelService.bulkAssignPanelsToProjects(assignments, req.user._id, { ...req.query, ...req.body });
 
     res.status(200).json({
       success: true,
@@ -2316,6 +2314,7 @@ export async function createMasterDataBulk(req, res) {
 
     // Process programs (supports 'programs' or legacy 'departments' input)
     const programsInput = req.body.programs;
+    const createdPrograms = [];
 
     if (Array.isArray(programsInput)) {
       for (const prog of programsInput) {
@@ -2354,6 +2353,7 @@ export async function createMasterDataBulk(req, res) {
               specializations: prog.specializations || [],
             });
             results.programs.created++;
+            createdPrograms.push(prog);
           }
         } catch (error) {
           results.programs.errors.push({
@@ -2395,6 +2395,11 @@ export async function createMasterDataBulk(req, res) {
 
     // Save all at once
     await masterData.save();
+
+    // Faculty belong to every programme of their school
+    for (const school of new Set(createdPrograms.map((p) => p.school))) {
+      await FacultyService.syncSchoolPrograms(school);
+    }
 
     logger.info("master_data_bulk_created", {
       results,
@@ -2690,6 +2695,9 @@ export async function createProgram(req, res) {
     });
     await masterData.save();
 
+    // Faculty belong to every programme of their school
+    await FacultyService.syncSchoolPrograms(school);
+
     logger.info("program_created", {
       name,
       code,
@@ -2781,11 +2789,16 @@ export async function updateProgram(req, res) {
       });
     }
 
+    const oldSchool = program.school;
     program.name = name;
     program.code = code;
     program.school = school;
     if (specializations) program.specializations = specializations;
     await masterData.save();
+
+    // Keep faculty programme lists (= their school's programmes) in step
+    await FacultyService.syncSchoolPrograms(school);
+    if (oldSchool !== program.school) await FacultyService.syncSchoolPrograms(oldSchool);
 
     logger.info("program_updated", {
       programId: id,
@@ -3199,14 +3212,15 @@ export async function updateFeatureLock(req, res) {
 export async function forcePPTApproval(req, res) {
   try {
     // Verify super admin
-    if (req.user.employeeId !== "ADMIN001") {
+    if (!isMasterAdmin(req.user)) {
       return res.status(403).json({
         success: false,
         message: "Access denied. This feature is only available to super admin.",
       });
     }
 
-    const { school, program, academicYear, reviewType } = req.body;
+    const { school, program, academicYear } = req.body;
+    let { reviewType } = req.body;
 
     // Validate required fields
     if (!school || !program || !academicYear || !reviewType) {
@@ -3215,6 +3229,11 @@ export async function forcePPTApproval(req, res) {
         message: "School, program, academicYear, and reviewType are required.",
       });
     }
+
+    const schema = await MarkingSchema.findOne({ school, program, academicYear }).lean();
+    const review = schema && resolveReview(schema.reviews, reviewType);
+    if (!review) return res.status(400).json({ success: false, message: 'Select a configured review for this academic context.' });
+    reviewType = review.reviewName;
 
     // Find all projects matching the academic context
     const projects = await Project.find({
@@ -3234,7 +3253,7 @@ export async function forcePPTApproval(req, res) {
     // Filter projects that don't already have PPT approval for this review
     const projectsToUpdate = projects.filter((project) => {
       const existingApproval = project.pptApprovals?.find(
-        (a) => a.reviewType === reviewType
+        (a) => reviewNamesMatch(a.reviewType, reviewType)
       );
       return !existingApproval || !existingApproval.isApproved;
     });
@@ -3258,7 +3277,7 @@ export async function forcePPTApproval(req, res) {
     for (const project of projectsToUpdate) {
       try {
         const existingApprovalIndex = project.pptApprovals.findIndex(
-          (a) => a.reviewType === reviewType
+          (a) => reviewNamesMatch(a.reviewType, reviewType)
         );
 
         if (existingApprovalIndex > -1) {
@@ -3321,4 +3340,3 @@ export async function forcePPTApproval(req, res) {
     });
   }
 }
-

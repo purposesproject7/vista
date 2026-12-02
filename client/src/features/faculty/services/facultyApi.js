@@ -31,7 +31,7 @@ export const createReview = async (reviewData) => {
 };
 
 export const getComponentLibrary = async (params) => {
-  const response = await api.get("/admin/component-library", { params });
+  const response = await api.get("/faculty/component-library", { params });
   return response.data;
 };
 
@@ -58,4 +58,14 @@ export const approvePPT = async (studentId, reviewType, sdgGoal) => {
 export const acceptTitleAbstract = async (projectId) => {
   const response = await api.put(`/project/${projectId}/accept-title-abstract`);
   return response.data;
+};
+
+/**
+ * The logged-in faculty's active teams, as guide and as panel member, across
+ * every school, programme and year.
+ */
+export const getFacultyAssignments = async () => {
+  const response = await api.get("/faculty/projects");
+  const data = response.data.data || {};
+  return { guide: data.guideProjects || [], panel: data.panelProjects || [] };
 };

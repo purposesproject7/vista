@@ -1,16 +1,21 @@
+import MarkingSchema from "../models/markingSchema.js";
+import { resolveReview, reviewNamesMatch } from "../utils/reviewIdentity.js";
+import { canonicalContext, contextFields, contextValue, contextError, readMasterContext } from "../utils/academicContext.js";
 import Student from "../models/studentSchema.js";
 import Faculty from "../models/facultySchema.js";
 import Project from "../models/projectSchema.js";
 import Marks from "../models/marksSchema.js";
 import Panel from "../models/panelSchema.js";
-import mongoose from "mongoose";
+import MasterData from "../models/masterDataSchema.js";
 import ActivityLogService from "./activityLogService.js";
 
 export class ReportService {
     /**
      * Main entry point to generate reports based on type works
      */
-    static async generateReport(type, filters) {
+    static async generateReport(type, filters = {}) {
+        filters = await this._resolveProgramFilter(filters);
+
         switch (type) {
             case "master-report":
                 return this.generateMasterReport(filters);
@@ -48,13 +53,15 @@ export class ReportService {
     static async generateMasterReport(filters) {
         // Determine query context if filters exist (e.g. for specific year)
         const baseQuery = this._buildMatchQuery(filters);
+        const marksQuery = await this._buildMarksQuery(filters);
+        const facultyQuery = await this._buildFacultyQuery(filters);
 
         const [students, faculty, projects, marks, panels] = await Promise.all([
             Student.find(baseQuery).lean(),
-            Faculty.find({}).lean(), // Faculty guidelines usually span years, but can filter if needed
+            Faculty.find(facultyQuery).lean(),
             Project.find(baseQuery).populate("guideFaculty").populate("panel").lean(),
-            Marks.find(baseQuery)
-                .populate("student", "name regNo")
+            Marks.find(marksQuery)
+                .populate("student", "name regNo school program academicYear")
                 .populate("project", "name")
                 .lean(),
             Panel.find(baseQuery).populate("members.faculty").lean(),
@@ -62,6 +69,9 @@ export class ReportService {
 
         const formattedMarks = marks.map(m => {
             const markObj = { ...m };
+            for (const field of ["school", "program", "academicYear"]) {
+                markObj[field] = m.student?.[field] ?? m[field];
+            }
             markObj.studentName = m.student?.name || "Unknown";
             markObj.studentRegNo = m.student?.regNo || "Unknown";
             markObj.projectName = m.project?.name || "Unknown";
@@ -98,7 +108,7 @@ export class ReportService {
         const min = parseFloat(minMarks) || 0;
         const max = parseFloat(maxMarks) || 100;
 
-        const query = this._buildMatchQuery(queryFilters);
+        const query = await this._buildMarksQuery(queryFilters);
 
         // Fetch all marks matching the criteria
         const marks = await Marks.find(query)
@@ -106,6 +116,8 @@ export class ReportService {
             .populate("faculty", "name")
             .populate("project", "name")
             .lean();
+
+        await this._normalizeReviewIds(marks);
 
         // 1. Group marks by student
         const studentMarksMap = {};
@@ -136,7 +148,7 @@ export class ReportService {
             Object.values(data.reviews).forEach(reviewMarks => {
                 // reviewMarks is array of Mark docs for ONE review type
                 // Separate Guide vs Panel
-                const guideMarkParam = reviewMarks.find(r => r.facultyType === 'guide');
+                const guideMarkParam = reviewMarks.find(r => r.facultyType === 'guide' && r.isSubmitted);
                 const panelMarksParam = reviewMarks.filter(r => r.facultyType === 'panel' && r.isSubmitted);
 
                 let guideScore = guideMarkParam ? (guideMarkParam.totalMarks || 0) : 0;
@@ -145,8 +157,7 @@ export class ReportService {
                 let panelScore = 0;
                 // let panelMax = 0;
                 if (panelMarksParam.length > 0) {
-                    const nonZeroMarks = panelMarksParam.filter(m => (m.totalMarks || 0) > 0);
-                    const validForAvg = nonZeroMarks.length > 0 ? nonZeroMarks : panelMarksParam;
+                    const validForAvg = panelMarksParam;
                     const pSum = validForAvg.reduce((sum, m) => sum + (m.totalMarks || 0), 0);
                     panelScore = pSum / validForAvg.length; // Average
                     // panelMax = panelMarksParam[0].maxTotalMarks || 100;
@@ -179,50 +190,44 @@ export class ReportService {
      * 3. Panel Marks Entry Status
      */
     static async generatePanelStatusReport(filters) {
-        const query = this._buildMatchQuery(filters);
-
-        // Get all panels
-        const panels = await Panel.find(query)
-            .populate("members.faculty", "name email")
-            .lean();
-
+        const panels = await Panel.find(this._buildMatchQuery(filters)).populate("members.faculty", "name employeeId").lean();
         const results = [];
-
         for (const panel of panels) {
-            // Get projects assigned to this panel
-            const projects = await Project.find({ panel: panel._id }).lean();
-            const projectIds = projects.map(p => p._id);
-
-            // Count total students in these projects
-            let totalStudents = 0;
-            projects.forEach(p => totalStudents += p.students.length);
-
-            // Count marks submitted by this panel (facultyType: 'panel') for these projects
-            const submittedMarksCount = await Marks.countDocuments({
-                project: { $in: projectIds },
-                facultyType: 'panel'
-            });
-
-            // Calculate expected marks: (Students * Panel Members)
-            // If no members or no students, expected is 0.
-            const totalMembers = panel.members ? panel.members.length : 0;
-            const expectedMarks = totalStudents * totalMembers;
-
-            // Status is completed if submitted >= expected (and expected > 0)
-            // Handle edge case where expected is 0 (no members or no students) -> marked as N/A or Completed?
-            const isComplete = totalStudents > 0 && totalMembers > 0 && submittedMarksCount >= expectedMarks;
-
-            results.push({
-                panelName: panel.panelName,
-                members: panel.members?.map(m => m.faculty?.name || "Unknown").join(", ") || "",
-                totalProjects: projects.length,
-                totalStudents: totalStudents,
-                marksSubmitted: submittedMarksCount,
-                pending: Math.max(0, expectedMarks - submittedMarksCount),
-                status: isComplete ? "Completed" : "Pending"
-            });
+            const context = { school: panel.school, program: panel.program, academicYear: panel.academicYear };
+            const [projects, schema, employeeMembers] = await Promise.all([
+                Project.find({ ...context, $or: [{ panel: panel._id }, { 'reviewPanels.panel': panel._id }] }).lean(),
+                MarkingSchema.findOne(context).lean(),
+                Faculty.find({ employeeId: { $in: panel.facultyEmployeeIds || [] } }).select('name employeeId').lean(),
+            ]);
+            const members = new Map([...employeeMembers, ...(panel.members || []).map(member => member.faculty).filter(Boolean)].map(member => [String(member._id || member), member]));
+            const facultyIds = [...members.keys()];
+            const studentIds = [...new Set(projects.flatMap(project => (project.students || []).map(String)))];
+            const marks = await Marks.find({ project: { $in: projects.map(project => project._id) }, student: { $in: studentIds }, faculty: { $in: facultyIds }, facultyType: 'panel', isSubmitted: true }).lean();
+            let expectedMarks, submittedMarksCount;
+            if (schema) {
+                const expected = new Set(), submitted = new Set();
+                const reviews = (schema.reviews || []).filter(review => review.isActive !== false && ['panel', 'both'].includes(review.facultyType));
+                for (const project of projects) {
+                    for (const review of reviews) {
+                        const override = project.reviewPanels?.find(assignment => reviewNamesMatch(assignment.reviewType, review.reviewName));
+                        const assigned = override ? override.panel : project.panel;
+                        if (String(assigned?._id || assigned) !== String(panel._id)) continue;
+                        for (const student of project.students || []) for (const faculty of facultyIds) expected.add(`${project._id}|${student}|${review.reviewName}|${faculty}`);
+                    }
+                }
+                for (const mark of marks) {
+                    const review = resolveReview(schema.reviews, mark.reviewType);
+                    if (!review) continue;
+                    const key = `${mark.project}|${mark.student}|${review.reviewName}|${mark.faculty}`;
+                    if (expected.has(key)) submitted.add(key);
+                }
+                expectedMarks = expected.size; submittedMarksCount = submitted.size;
+            } else {
+                expectedMarks = studentIds.length * members.size;
+                submittedMarksCount = marks.length;
+            }
+            results.push({ panelName: panel.panelName, members: [...members.values()].map(member => member.name || member.employeeId || 'Unknown').join(', '), totalProjects: projects.length, totalStudents: studentIds.length, marksSubmitted: submittedMarksCount, pending: Math.max(0, expectedMarks - submittedMarksCount), status: expectedMarks > 0 && submittedMarksCount >= expectedMarks ? 'Completed' : 'Pending' });
         }
-
         return results;
     }
 
@@ -282,6 +287,8 @@ export class ReportService {
             Marks.find({ student: { $in: studentIds } }).lean()
         ]);
         
+        await this._normalizeReviewIds(allMarks, students);
+
         console.log('[COMPREHENSIVE MARKS] Found projects:', allProjects.length);
         console.log('[COMPREHENSIVE MARKS] Found marks:', allMarks.length);
 
@@ -321,7 +328,7 @@ export class ReportService {
                         panelMarks: []
                     };
                 }
-                if (m.facultyType === 'guide') {
+                if (m.facultyType === 'guide' && m.isSubmitted) {
                     marksByReview[m.reviewType].guideMark = m;
                 } else if (m.facultyType === 'panel') {
                     marksByReview[m.reviewType].panelMarks.push(m);
@@ -355,8 +362,7 @@ export class ReportService {
                     // Filter for submitted/assigned panel marks only
                     const submittedPanelMarks = reviewData.panelMarks.filter(m => m.isSubmitted);
                     
-                    const nonZeroMarks = submittedPanelMarks.filter(m => (m.totalMarks || 0) > 0);
-                    const validPanelMarks = nonZeroMarks.length > 0 ? nonZeroMarks : submittedPanelMarks;
+                    const validPanelMarks = submittedPanelMarks;
 
                     if (validPanelMarks.length > 0) {
                         const sum = validPanelMarks.reduce((acc, curr) => acc + (curr.totalMarks || 0), 0);
@@ -388,11 +394,7 @@ export class ReportService {
      * 6. Faculty Workload Report
      */
     static async generateFacultyWorkloadReport(filters) {
-        const facultyQuery = {};
-        if (filters.school) facultyQuery.school = filters.school;
-        if (filters.programme) facultyQuery.program = filters.programme;
-        // Faculty school and program matching
-
+        const facultyQuery = await this._buildFacultyQuery(filters);
         const facultyList = await Faculty.find(facultyQuery).lean();
         const results = [];
 
@@ -409,12 +411,12 @@ export class ReportService {
             // Count panels they are part of
             const panelCount = await Panel.countDocuments({
                 ...projectPanelQuery,
-                "members.faculty": f._id
+                $or: [{ "members.faculty": f._id }, { facultyEmployeeIds: f.employeeId }]
             });
 
             results.push({
                 name: f.name,
-                email: f.email,
+                email: f.emailId,
                 designation: f.designation,
                 projectsGuided: guideCount,
                 panelsAssigned: panelCount,
@@ -497,9 +499,12 @@ export class ReportService {
      * 8. Marks Distribution Analysis
      */
     static async generateMarksDistributionReport(filters) {
-        const query = this._buildMatchQuery(filters);
-        // We need effective scores per student, not raw marks
+        const query = await this._buildMarksQuery(filters);
+        // Historical marks may carry the faculty's programme. Scope through
+        // their students so those records are included in the correct report.
         const marks = await Marks.find(query).lean();
+
+        await this._normalizeReviewIds(marks);
 
         // Group by student to get effective total score
         const studentScores = {};
@@ -525,7 +530,7 @@ export class ReportService {
             let grandMax = 0;
 
             Object.values(studentData.reviews).forEach(reviewMarks => {
-                const guideMarkParam = reviewMarks.find(r => r.facultyType === 'guide');
+                const guideMarkParam = reviewMarks.find(r => r.facultyType === 'guide' && r.isSubmitted);
                 const panelMarksParam = reviewMarks.filter(r => r.facultyType === 'panel' && r.isSubmitted);
 
                 let guideScore = guideMarkParam ? (guideMarkParam.totalMarks || 0) : 0;
@@ -534,8 +539,7 @@ export class ReportService {
                 let panelScore = 0;
                 let panelMax = 0;
                 if (panelMarksParam.length > 0) {
-                    const nonZeroMarks = panelMarksParam.filter(m => (m.totalMarks || 0) > 0);
-                    const validForAvg = nonZeroMarks.length > 0 ? nonZeroMarks : panelMarksParam;
+                    const validForAvg = panelMarksParam;
                     const pSum = validForAvg.reduce((sum, m) => sum + (m.totalMarks || 0), 0);
                     panelScore = pSum / validForAvg.length;
                     panelMax = validForAvg[0].maxTotalMarks || 100;
@@ -575,36 +579,149 @@ export class ReportService {
         // Reusing comprehensive for now as it covers the basics (Reg, Name, Project, Marks)
     }
 
+    static async _normalizeReviewIds(marks, studentRows = []) {
+        if (!marks.length) return;
+        if (!studentRows.length) {
+            const ids = marks.map(mark => mark.student?._id || mark.student).filter(Boolean);
+            studentRows = await Student.find({ _id: { $in: ids } }).select('school program academicYear').lean();
+        }
+        const master = await readMasterContext();
+        const key = record => {
+            const context = canonicalContext(record, master, { strict: false });
+            return contextFields.map(field => contextValue(context[field])).join('|');
+        };
+        const students = new Map(studentRows.map(student => [String(student._id), student]));
+        // A mark is graded on its team's rubric (the evaluation context), which may
+        // belong to another programme than the student's. No team: home context.
+        const projectIds = [...new Set(marks.map(mark => String(mark.project?._id || mark.project || '')).filter(Boolean))];
+        const projects = new Map((projectIds.length ? await Project.find({ _id: { $in: projectIds } }).select('school program academicYear').lean() : [])
+            .map(project => [String(project._id), project]));
+        const evaluationContext = mark => projects.get(String(mark.project?._id || mark.project)) || students.get(String(mark.student?._id || mark.student));
+        const contexts = new Set(marks.map(evaluationContext).filter(Boolean).map(key));
+        const schemas = new Map();
+        for (const schema of await MarkingSchema.find({}).lean()) {
+            const schemaKey = key(schema);
+            if (!contexts.has(schemaKey)) continue;
+            if (schemas.has(schemaKey)) throw contextError('Conflicting marking schemas exist for this report context.');
+            schemas.set(schemaKey, schema);
+        }
+        for (const mark of marks) {
+            const context = evaluationContext(mark);
+            const schema = context && schemas.get(key(context));
+            if (schema) mark.reviewType = resolveReview(schema.reviews, mark.reviewType)?.reviewName || mark.reviewType;
+        }
+    }
+
+    static async _buildMarksQuery(filters) {
+        const context = this._buildMatchQuery(filters);
+        if (Object.keys(context).length === 0) return {};
+        const students = await Student.find(context).select("_id").lean();
+        return { student: { $in: students.map(student => student._id) } };
+    }
+
+    static async _buildFacultyQuery(filters) {
+        const context = this._buildMatchQuery(filters);
+        if (Object.keys(context).length === 0) return {};
+        const [projects, panels] = await Promise.all([
+            Project.find(context).select("guideFaculty").lean(),
+            Panel.find(context).select("members.faculty facultyEmployeeIds").lean(),
+        ]);
+        const assignedIds = [
+            ...projects.map(project => project.guideFaculty),
+            ...panels.flatMap(panel => (panel.members || []).map(member => member.faculty)),
+        ].filter(Boolean);
+        const profileContext = { ...context };
+        delete profileContext.academicYear;
+        const employeeIds = panels.flatMap(panel => panel.facultyEmployeeIds || []);
+        const assignments = { $or: [{ _id: { $in: assignedIds } }, { employeeId: { $in: employeeIds } }] };
+        // Profiles do not have an academic year. An assignment proves that a
+        // faculty member belongs in the selected programme even if their
+        // profile lists IDP or a different school.
+        return Object.keys(profileContext).length
+            ? { $or: [profileContext, assignments] }
+            : assignments;
+    }
+
     // Helper to standardise filters
     static _buildMatchQuery(filters) {
         const query = {};
 
         if (filters.school) {
             if (Array.isArray(filters.school)) {
-                query.school = { $in: filters.school.map(s => new RegExp(`^${String(s).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}$`, 'i')) };
+                query.school = { $in: filters.school.map(value => this._exactMatchRegex(value)) };
             } else {
-                query.school = { $regex: new RegExp(`^${String(filters.school).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}$`, 'i') };
+                query.school = this._exactMatchRegex(filters.school);
             }
         }
 
         const programValue = filters.programme ?? filters.program;
         if (programValue) {
             if (Array.isArray(programValue)) {
-                query.program = { $in: programValue.map(p => new RegExp(`^${String(p).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}$`, 'i')) };
+                query.program = { $in: programValue.map(value => this._exactMatchRegex(value)) };
             } else {
-                query.program = { $regex: new RegExp(`^${String(programValue).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}$`, 'i') };
+                query.program = this._exactMatchRegex(programValue);
             }
         }
 
         const yearValue = filters.year ?? filters.academicYear;
         if (yearValue) {
-            query.academicYear = { $regex: new RegExp(`^${String(yearValue).replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}$`, 'i') };
+            query.academicYear = this._exactMatchRegex(yearValue);
         }
 
-        // Log the constructed query for debugging
-        console.log('[REPORT QUERY]', JSON.stringify(query));
-
         return query;
+    }
+
+    static async _resolveProgramFilter(filters) {
+        const selectedPrograms = filters.programme ?? filters.program;
+        if (!selectedPrograms && !filters.school) return filters;
+
+        const selectedValues = (Array.isArray(selectedPrograms) ? selectedPrograms : [selectedPrograms || ""])
+            .map(value => String(value).trim())
+            .filter(Boolean);
+
+        const masterData = await MasterData.findOne().select("schools programs").lean();
+        if (!masterData) return filters;
+
+        const selectedSchools = filters.school
+            ? (Array.isArray(filters.school) ? filters.school : [filters.school])
+                .map(value => String(value).trim().toLowerCase())
+            : [];
+        const schoolValues = new Set(selectedSchools);
+        for (const school of masterData.schools || []) {
+            if (selectedSchools.includes(String(school.code).trim().toLowerCase()) ||
+                selectedSchools.includes(String(school.name).trim().toLowerCase())) {
+                schoolValues.add(String(school.code).trim().toLowerCase());
+                schoolValues.add(String(school.name).trim().toLowerCase());
+            }
+        }
+
+        const matchingPrograms = (masterData.programs || []).filter(program => {
+            const matchesProgram = selectedValues.some(value =>
+                [program.name, program.code].some(candidate =>
+                    String(candidate).trim().toLowerCase() === value.toLowerCase()
+                )
+            );
+            const matchesSchool = schoolValues.size === 0 ||
+                schoolValues.has(String(program.school).trim().toLowerCase());
+            return matchesProgram && matchesSchool;
+        });
+
+        const programValues = new Set(selectedValues);
+        for (const program of matchingPrograms) {
+            programValues.add(String(program.name).trim());
+            programValues.add(String(program.code).trim());
+        }
+
+        return {
+            ...filters,
+            ...(schoolValues.size ? { school: [...schoolValues] } : {}),
+            ...(programValues.size ? { programme: [...programValues] } : {}),
+        };
+    }
+
+    static _exactMatchRegex(value) {
+        const escaped = String(value).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`^\\s*${escaped}\\s*$`, "i");
     }
 
     /**

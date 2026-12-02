@@ -1,9 +1,33 @@
 import Faculty from "../models/facultySchema.js";
+import { contextValue, expandContextQuery, readMasterContext } from "../utils/academicContext.js";
 import bcrypt from "bcryptjs";
 import { logger } from "../utils/logger.js";
 import { buildCoordinatorFilterQuery, warnOnFilterMismatch } from "../utils/filterHelpers.js";
 
 export class FacultyService {
+  /**
+   * A faculty's programmes are every programme configured for their school.
+   */
+  static async schoolPrograms(school, master = null) {
+    master ??= await readMasterContext();
+    const own = (master.schools || []).find((s) => [s.code, s.name].some((v) => contextValue(v) === contextValue(school)));
+    if (!own) return [];
+    return (master.programs || [])
+      .filter((p) => [own.code, own.name].some((v) => contextValue(v) === contextValue(p.school)))
+      .map((p) => p.name);
+  }
+
+  /**
+   * Reset every faculty of `school` to the school's programmes, after a
+   * programme is added, renamed or moved. A raw write: the academic-context
+   * plugin allows only one context per updateMany, and these lists differ.
+   */
+  static async syncSchoolPrograms(school) {
+    const master = await readMasterContext();
+    const program = await this.schoolPrograms(school, master);
+    await Faculty.collection.updateMany(expandContextQuery({ school }, master), { $set: { program } });
+  }
+
   /**
    * Validate faculty data
    */
@@ -76,9 +100,7 @@ export class FacultyService {
       throw new Error(validationErrors.join(", "));
     }
 
-    const incomingPrograms = Array.isArray(data.program)
-      ? data.program.map(p => p.trim())
-      : data.program ? [data.program.trim()] : [];
+    const incomingPrograms = await this.schoolPrograms(data.school?.trim());
 
     // Check duplicate
     const existing = await this.checkDuplicate(
@@ -130,7 +152,7 @@ export class FacultyService {
       phoneNumber: data.phoneNumber?.toString().trim(),
       role: data.role || "faculty",
       school: data.school ? data.school.trim() : "",
-      program: Array.isArray(data.program) ? data.program : (data.program ? [data.program.trim()] : []),
+      program: incomingPrograms,
       specialization: data.specialization ? data.specialization.trim() : "",
       isDefaultPassword: true,
     });
@@ -166,6 +188,8 @@ export class FacultyService {
     // Build case-insensitive coordinator dimension filters
     const { query: coordQuery, appliedFilters } = buildCoordinatorFilterQuery(filters, CONTEXT);
     // Faculty schema: 'school' is String, 'program' is [String] — $regex works for both
+    // Faculty membership is independent of academic year; assignments carry it.
+    delete coordQuery.academicYear;
     Object.assign(query, coordQuery);
 
     if (filters.specialization && filters.specialization !== "all") {
@@ -218,10 +242,7 @@ export class FacultyService {
     }
 
     if (filters.program && filters.program !== "all") {
-      const progStr = Array.isArray(filters.program)
-        ? filters.program.map(p => p.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$\u0026')).join('|')
-        : filters.program.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$\u0026');
-      query.program = { $regex: new RegExp(`^(${progStr})$`, 'i') };
+      query.program = buildCoordinatorFilterQuery({ program: filters.program }, "AdminList").query.program;
     }
 
     const sort = sortOptions.sortBy
@@ -290,8 +311,10 @@ export class FacultyService {
     if (updates.emailId) faculty.emailId = updates.emailId.trim().toLowerCase();
     if (updates.phoneNumber) faculty.phoneNumber = updates.phoneNumber;
     if (updates.role) faculty.role = updates.role;
-    if (updates.school) faculty.school = updates.school;
-    if (updates.program) faculty.program = Array.isArray(updates.program) ? updates.program : [updates.program];
+    if (updates.school && updates.school !== faculty.school) {
+      faculty.school = updates.school;
+      faculty.program = await this.schoolPrograms(updates.school);
+    }
     if (updates.specialization) faculty.specialization = updates.specialization;
     if (updates.imageUrl !== undefined) faculty.imageUrl = updates.imageUrl;
     if (updates.isProjectCoordinator !== undefined) faculty.isProjectCoordinator = updates.isProjectCoordinator;

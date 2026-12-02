@@ -1,3 +1,4 @@
+import { gradingReviewsForRole, lockedTeamsMessage, reviewAvailabilityMessage } from "../../../shared/utils/facultyReviewState";
 import React, { useState, useEffect } from 'react';
 import Navbar from '../../../shared/components/Navbar';
 import { useFacultyReviews } from '../hooks/useFacultyReviews';
@@ -16,20 +17,26 @@ import TitleAbstractReviewSection from '../components/TitleAbstractReviewSection
 import TitleAbstractApprovals from '../components/TitleAbstractApprovals';
 import { PencilSquareIcon } from '@heroicons/react/24/outline'; // Add icon import
 
+const getDefaultProgram = (programs, facultyPrograms) => {
+    const facultyProgramValues = (Array.isArray(facultyPrograms) ? facultyPrograms : [facultyPrograms])
+        .filter(Boolean)
+        .map(value => String(value).trim().toLowerCase());
+
+    return programs.find(program =>
+        facultyProgramValues.some(value =>
+            [program.name, program.code].some(alias => String(alias).trim().toLowerCase() === value)
+        )
+    )?.name || programs[0]?.name || 'All Programs';
+};
 
 const FacultyDashboard = () => {
     const { user: authUser } = useAuth();
 
     // Filter State
     const [filters, setFilters] = useState({ year: '', school: '', program: '', role: 'guide' });
-    const [filterOptions, setFilterOptions] = useState({
-        years: [],
-        schools: [],
-        programs: [],
-        roles: ['guide', 'panel']
-    });
 
     const {
+        configuredReviews,
         active,
         deadlinePassed,
         past,
@@ -40,6 +47,7 @@ const FacultyDashboard = () => {
         refreshReviews
     } = useFacultyReviews(authUser?._id || authUser?.employeeId || 'FAC_001', filters);
     const [loadingFilters, setLoadingFilters] = useState(true);
+    const [filterError, setFilterError] = useState(null);
 
     // Initial Data Fetch
     useEffect(() => {
@@ -50,60 +58,30 @@ const FacultyDashboard = () => {
                 const response = await api.get('/faculty/master-data');
                 const data = response.data.data;
 
-                // Process Master Data
-                // Process Master Data
-                const years = data.academicYears.filter(y => y.isActive).map(y => y.year);
+                // Starting hints only: the context selector moves to a context
+                // where this faculty actually has teams.
                 const schools = data.schools.filter(s => s.isActive).map(s => s.code);
-                const allPrograms = data.programs.filter(p => p.isActive).map(p => ({
-                    name: p.name,
-                    code: p.code,
-                    school: p.school
-                }));
-
-                const initialSchool = schools[0] || '';
-                const initialPrograms = allPrograms.filter(p => p.school === initialSchool);
-
-                setFilterOptions({
-                    years,
-                    schools,
-                    programs: initialPrograms,
-                    allPrograms,
-                    roles: ['guide', 'panel']
-                });
+                const ownSchool = data.schools.find(s => [s.code, s.name].some(v => String(v).trim().toLowerCase() === String(authUser?.school).trim().toLowerCase()));
+                const initialSchool = ownSchool?.code || schools[0] || '';
+                const initialPrograms = data.programs.filter(p => p.isActive && p.school === initialSchool);
 
                 // Set defaults if available
                 setFilters(prev => ({
                     ...prev,
-                    year: years.find(y => y === '2024-2025') || years[0] || '',
+                    year: data.academicYears.find(y => y.isActive && y.isCurrent)?.year || '',
                     school: initialSchool,
-                    program: initialPrograms[0]?.name || 'All Programs', // Default to first program (by name, matching the selector value)
+                    program: getDefaultProgram(initialPrograms, authUser?.program),
                     role: 'guide'
                 }));
             } catch (err) {
-                console.error("Failed to load filter options", err);
+                setFilterError(err.response?.data?.message || "Unable to load academic context options. Refresh to retry.");
             } finally {
                 setLoadingFilters(false);
             }
         };
 
         fetchFilters();
-    }, []);
-
-    // Update programs when school changes
-    useEffect(() => {
-        if (filterOptions.allPrograms) {
-            const relevantPrograms = filterOptions.allPrograms.filter(p => p.school === filters.school);
-            setFilterOptions(prev => ({
-                ...prev,
-                programs: relevantPrograms
-            }));
-
-            // Reset program selection if current selection is invalid for new school
-            // Default to first program of the new school
-            const firstProgram = relevantPrograms[0]?.name || 'All Programs';
-            setFilters(prev => ({ ...prev, program: firstProgram }));
-        }
-    }, [filters.school, filterOptions.allPrograms]);
+    }, [authUser?.school, authUser?.program]);
 
     const [isMarkingOpen, setIsMarkingOpen] = useState(false);
     const [isMergeModalOpen, setIsMergeModalOpen] = useState(false);
@@ -133,8 +111,18 @@ const FacultyDashboard = () => {
     };
 
     // --- DASHBOARD VIEW ---
-    if (loading || loadingFilters) return <div className="flex h-screen items-center justify-center p-8 text-slate-500">Loading Dashboard...</div>;
-    if (error) return <div className="p-8 text-red-500">Error: {error}</div>;
+    if (loadingFilters) return <div className="flex h-screen items-center justify-center p-8 text-slate-500">Loading Dashboard...</div>;
+    const gradingReviews = items => gradingReviewsForRole(items, filters.role);
+    const roleAssignments = (filters.role === 'panel' ? panelAssignments : guideAssignments) || [];
+    // Held out of reviews by the Content Check title & abstract setting
+    const lockedCount = roleAssignments.filter(p => p.reviewsLocked).length;
+    const emptyMessage = reviewAvailabilityMessage(configuredReviews, filters, new Date(), {
+        // Review-specific panels count too, not just the project's main panel
+        assigned: roleAssignments.length > 0
+            || [active, deadlinePassed, past].some(list => gradingReviews(list).length > 0),
+        locked: lockedCount,
+        completed: gradingReviews(past).length > 0,
+    });
 
     return (
         <div className="flex flex-col h-screen bg-slate-50 overflow-hidden font-sans">
@@ -153,7 +141,6 @@ const FacultyDashboard = () => {
                             className="flex-1"
                             currentFilters={filters}
                             onFilterChange={(newFilters) => setFilters(newFilters)}
-                            lockedSchool={authUser?.school || 'SCOPE'} // Lock to user school
                         />
 
                         {/* Role Selector Card */}
@@ -181,6 +168,9 @@ const FacultyDashboard = () => {
 
 
 
+                    {loading && <p role="status" className="mb-6 text-slate-500">Loading reviews for the selected context…</p>}
+                    {(error || filterError) && <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">{error || filterError} <button className="ml-3 underline" onClick={refreshReviews}>Retry</button></div>}
+                    {!loading && !error && <>
                     {/* Title/abstract submissions awaiting the guide, with similarity scores */}
                     {filters.role === 'guide' && (
                         <TitleAbstractApprovals
@@ -289,12 +279,15 @@ const FacultyDashboard = () => {
 
                     {/* Active Reviews (Always Open) */}
                     <section className="animate-slideUp">
+                        {/* Held-out teams, when other reviews are open (else the empty message says it) */}
+                        {lockedCount > 0 && gradingReviews(active).length > 0 && (
+                            <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+                                {lockedTeamsMessage(lockedCount, filters)}
+                            </div>
+                        )}
                         <ActiveReviewsSection
-                            reviews={active.filter(r => {
-                                // If viewing as Guide, hide reviews that are STRICTLY Panel-only (no guide grading)
-                                if (filters.role === 'guide' && r.facultyType === 'panel') return false;
-                                return true;
-                            })}
+                            reviews={gradingReviews(active)}
+                            emptyMessage={emptyMessage}
                             onEnterMarks={(review, team) => handleEnterMarks(review, team)}
                         />
                     </section>
@@ -360,15 +353,16 @@ const FacultyDashboard = () => {
                     {/* Collapsible Sections */}
                     <section className="space-y-6 mt-8 animate-slideUp delay-100">
                         <DeadlinePassedSection
-                            reviews={deadlinePassed}
+                            reviews={gradingReviews(deadlinePassed)}
                             onEnterMarks={handleEnterMarks}
                         />
 
                         <PastReviewsSection
-                            reviews={past}
+                            reviews={gradingReviews(past)}
                             onEnterMarks={handleEnterMarks}
                         />
                     </section>
+                    </>}
                 </div>
 
             </div>

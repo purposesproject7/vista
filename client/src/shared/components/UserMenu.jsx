@@ -7,13 +7,16 @@ import {
   ArrowRightOnRectangleIcon,
   AcademicCapIcon,
   UserGroupIcon,
-  LockClosedIcon
+  LockClosedIcon,
+  BookOpenIcon
 } from "@heroicons/react/24/outline";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 
 const UserMenu = ({ user, onChangePassword, onLogout }) => {
   const [isOpen, setIsOpen] = useState(false);
   const navigate = useNavigate();
+  // Admin and coordinator areas get the school/programme/year explainer
+  const area = useLocation().pathname.match(/^\/(admin|coordinator)(\/|$)/)?.[1];
   const menuRef = useRef(null);
 
   useEffect(() => {
@@ -76,6 +79,18 @@ const UserMenu = ({ user, onChangePassword, onLogout }) => {
             <AcademicCapIcon className="w-4 h-4 text-gray-500" />
             Walkthrough/Tutorial
           </button>
+          {area && (
+            <button
+              onClick={() => {
+                setIsOpen(false);
+                navigate(`/${area}/context-guide`);
+              }}
+              className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+            >
+              <BookOpenIcon className="w-4 h-4 text-gray-500" />
+              Academic Context Guide
+            </button>
+          )}
           <div className="border-t border-gray-200 my-1"></div>
           <button
             onClick={() => {
