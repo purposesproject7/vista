@@ -39,11 +39,22 @@ const processTimeSheetData = (data, workbook, utils) => {
     });
 };
 
+// Excel cells are scalar. SheetJS treats object values as cell descriptors,
+// so raw MongoDB arrays and populated objects would disappear on export.
+function serializableReportRow(row) {
+    return Object.fromEntries(Object.entries(row).map(([key, value]) => [
+        key,
+        Array.isArray(value)
+            ? value.map(item => item !== null && typeof item === 'object' ? JSON.stringify(item) : item).join(', ')
+            : value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
+    ]));
+}
+
 export function buildReportWorkbook(type, data) {
     const workbook = XLSX.utils.book_new();
     const appendSheet = (name, rows) => {
         const sheet = rows.length
-            ? XLSX.utils.json_to_sheet(rows)
+            ? XLSX.utils.json_to_sheet(rows.map(serializableReportRow))
             : XLSX.utils.aoa_to_sheet([['No records found']]);
         XLSX.utils.book_append_sheet(workbook, sheet, name);
     };

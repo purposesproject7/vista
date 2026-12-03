@@ -63,9 +63,28 @@ export class ReportService {
             Marks.find(marksQuery)
                 .populate("student", "name regNo school program academicYear")
                 .populate("project", "name")
+                .populate("faculty", "name employeeId")
                 .lean(),
             Panel.find(baseQuery).populate("members.faculty", "-password").lean(),
         ]);
+
+        const submittedByStudent = new Map();
+        for (const mark of marks) {
+            if (!mark.isSubmitted || !mark.student) continue;
+            const studentId = String(mark.student._id);
+            if (!submittedByStudent.has(studentId)) submittedByStudent.set(studentId, { guide: [], panel: [] });
+            const evaluator = mark.faculty?.name || mark.faculty?.employeeId;
+            const label = mark.facultyType === "panel" && evaluator ? `${mark.reviewType} (${evaluator})` : mark.reviewType;
+            submittedByStudent.get(studentId)[mark.facultyType]?.push(`${label}: ${mark.totalMarks}/${mark.maxTotalMarks}`);
+        }
+        const formattedStudents = students.map(student => {
+            const marks = submittedByStudent.get(String(student._id));
+            return {
+                ...student,
+                guideMarks: marks?.guide.sort().join("\n") || "",
+                panelMarks: marks?.panel.sort().join("\n") || "",
+            };
+        });
 
         const formattedMarks = marks.map(m => {
             const markObj = { ...m };
@@ -77,6 +96,7 @@ export class ReportService {
             markObj.projectName = m.project?.name || "Unknown";
             markObj.studentId = m.student?._id || m.student;
             markObj.projectId = m.project?._id || m.project;
+            markObj.faculty = m.faculty?._id || m.faculty;
             
             // Delete the populated objects to avoid [object Object] in Excel
             delete markObj.student;
@@ -84,7 +104,7 @@ export class ReportService {
 
             // Handle componentMarks to be readable in Excel
             if (markObj.componentMarks) {
-                markObj.componentsDetail = markObj.componentMarks.map(c => `${c.componentName}: ${c.marks}/${c.maxMarks}`).join(", ");
+                markObj.componentsDetail = markObj.componentMarks.map(c => `${c.componentName}: ${c.componentTotal ?? c.marks}/${c.componentMaxTotal ?? c.maxMarks}`).join(", ");
                 delete markObj.componentMarks;
             }
 
@@ -92,7 +112,7 @@ export class ReportService {
         });
 
         return {
-            students,
+            students: formattedStudents,
             faculty,
             projects,
             marks: formattedMarks,
