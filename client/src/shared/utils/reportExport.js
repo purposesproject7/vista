@@ -56,11 +56,22 @@ export function buildReportWorkbook(type, data) {
         const sheet = rows.length
             ? XLSX.utils.json_to_sheet(rows.map(row => serializableReportRow(row, headings)))
             : XLSX.utils.aoa_to_sheet([['No records found']]);
+        if (rows.length && Object.keys(headings).length) {
+            const lastColumn = XLSX.utils.decode_range(sheet['!ref']).e.c;
+            sheet['!cols'] = Array.from({ length: lastColumn + 1 }, (_, column) => {
+                const address = XLSX.utils.encode_cell({ r: 0, c: column });
+                return { wch: Math.max(14, String(sheet[address]?.v || '').length + 2) };
+            });
+        }
         XLSX.utils.book_append_sheet(workbook, sheet, name);
     };
 
     if (type === 'master-report') {
-        for (const name of ['Students', 'Faculty', 'Projects', 'Marks', 'Panels']) {
+        appendSheet('Students', data.students || [], {
+            guideMarks: 'Guide Marks (sum of review scores)',
+            panelMarks: 'Panel Marks (sum of per-review averages)',
+        });
+        for (const name of ['Faculty', 'Projects', 'Marks', 'Panels']) {
             appendSheet(name, data[name.toLowerCase()] || []);
         }
     } else if (type === 'faculty-time-sheet') {

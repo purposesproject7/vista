@@ -22,3 +22,16 @@ test('student marks workbooks show one review column using the rubric display na
         ]);
     }
 });
+
+test('master student mark totals have explanatory headings and remain numeric', () => {
+    const sheet = exportedSheet('master-report', {
+        students: [
+            { regNo: 'TEST01', guideMarks: 0, panelMarks: 24 },
+            { regNo: 'TEST02', guideMarks: null, panelMarks: null },
+        ],
+    }, 'Students');
+    assert.deepEqual(XLSX.utils.sheet_to_json(sheet), [
+        { regNo: 'TEST01', 'Guide Marks (sum of review scores)': 0, 'Panel Marks (sum of per-review averages)': 24 },
+        { regNo: 'TEST02' },
+    ]);
+});
