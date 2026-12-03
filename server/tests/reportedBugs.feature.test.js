@@ -13,6 +13,7 @@ import { openDb, hashedPassword, startServer, call, shutdown } from "./harness.j
 
 const context = { school: "Computing School", program: "IDP", academicYear: "Fall Semester 2099-2100" };
 const otherContext = { ...context, program: "Computer Science" };
+const noReviewContext = { ...context, program: "Unconfigured Programme" };
 const accounts = {};
 let students, pendingPanel, alternatePanel, gradedTeam;
 const review = (reviewName, facultyType, order) => ({
@@ -28,6 +29,7 @@ before(async () => {
     programs: [
       { name: context.program, code: "IDP", school: "SCOPE" },
       { name: otherContext.program, code: "CSE", school: "SCOPE" },
+      { name: noReviewContext.program, code: "NOREVIEW", school: "SCOPE" },
       { name: context.program, code: "IDP", school: "OTHER" },
     ],
     academicYears: [{ year: context.academicYear, isCurrent: true }],
@@ -68,6 +70,11 @@ before(async () => {
     panel: pendingPanel._id,
     reviewPanels: [{ reviewType: "Review II", panel: alternatePanel._id }],
   });
+  const unconfiguredStudent = await Student.create({
+    ...noReviewContext, name: "Unconfigured Student", regNo: "BUG-NR",
+    emailId: "bug-nr@vitstudent.ac.in", password,
+  });
+  await guideTeam("Team without a rubric", [unconfiguredStudent], noReviewContext);
   await MarkingSchema.create([
     { ...context, reviews: [review("review_1_4410", "guide", 1), review("review_2_8420", "both", 2)] },
     { ...otherContext, reviews: [review("home_rubric", "guide", 1)] },
@@ -172,4 +179,17 @@ test("comprehensive marks shows configured review types for students with no sub
   const mixedMember = other.body.data.filter(row => row.regNo === students[18].regNo);
   assert.deepEqual(mixedMember.map(row => row.reviewType), ["review_1_4410", "review_2_8420"]);
   assert.equal(mixedMember[1].panelMarks, "Pending", "draft marks must not count as submissions");
+});
+
+test("guided teams return student names and registration numbers with and without configured reviews", async () => {
+  for (const [selected, teamName, expected] of [
+    [context, "IDP team 1", students.slice(0, 3).map(({ name, regNo }) => [name, regNo])],
+    [noReviewContext, "Team without a rubric", [["Unconfigured Student", "BUG-NR"]]],
+  ]) {
+    const params = new URLSearchParams(selected);
+    const response = await call("guide", "GET", `/faculty/projects?${params}`);
+    assert.equal(response.status, 200, response.body.message);
+    const team = response.body.data.guideProjects.find(project => project.name === teamName);
+    assert.deepEqual(team.students.map(({ name, regNo }) => [name, regNo]), expected);
+  }
 });

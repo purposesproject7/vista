@@ -59,54 +59,40 @@ export const useFacultyReviews = (facultyId, filters = {}) => {
                 ]);
 
                 if (cancelled) return;
-                for (const result of [schemaRes, projectsRes, marksRes, requestsRes]) {
+                const dataFrom = result => {
                     if (result.status === 'rejected') throw result.reason;
                     if (result.value?.data?.success === false) throw new Error(result.value.data.message);
-                }
-                if (!schemaRes.value?.data?.data) throw new Error('Reviews are not configured for this programme and academic year.');
-                const schema = schemaRes.value.data.data;
-
-
-                // Handle Requests
-                const myRequests = requestsRes.status === 'fulfilled' ? requestsRes.value.data.data : [];
-
-                // Handle Projects
-                let projects = [];
-                let effectiveFacultyId = facultyId;
-                let effectiveEmpId = '';
-
-                if (projectsRes.status === 'fulfilled') {
-                    const resData = projectsRes.value.data;
-                    effectiveFacultyId = resData.facultyId || facultyId;
-                    effectiveEmpId = resData.employeeId || '';
-                    const rawData = resData.data;
-
-                    if (Array.isArray(rawData)) {
-                        projects = rawData;
-                    } else if (rawData && typeof rawData === 'object') {
-                        // Backend returns { guideProjects: [], panelProjects: [] }
-                        const guideProjects = rawData.guideProjects || [];
-                        const panelProjects = rawData.panelProjects || [];
-                        // Combine and deduplicate by ID
-                        const allProjects = [...guideProjects, ...panelProjects];
-                        const uniqueIds = new Set();
-                        projects = allProjects.filter(p => {
-                            // Deduplicate
-                            const pid = String(p._id);
-                            if (uniqueIds.has(pid)) return false;
-                            uniqueIds.add(pid);
-                            // Safety filter: ensure active status (though backend should handle it)
-                            if (p.status && p.status !== 'active') return false;
-                            return true;
-                        });
+                    return result.value.data;
+                };
+                const { data: rawProjects, facultyId: effectiveFacultyId = facultyId, employeeId: effectiveEmpId = '' } = dataFrom(projectsRes);
+                const assignedProjects = Array.isArray(rawProjects)
+                    ? rawProjects
+                    : [...(rawProjects?.guideProjects || []), ...(rawProjects?.panelProjects || [])];
+                const projectsById = new Map();
+                for (const project of assignedProjects) {
+                    if (!project.status || project.status === 'active') {
+                        const id = String(project._id);
+                        if (!projectsById.has(id)) projectsById.set(id, project);
                     }
                 }
+                const projects = [...projectsById.values()];
 
+                // Team rosters are available before grading is configured.
+                const panelAssignments = projects.filter(project => {
+                    const panel = project.panel;
+                    return panel?.members?.some(member => String(member.faculty?._id || member.faculty) === String(effectiveFacultyId))
+                        || (effectiveEmpId && panel?.facultyEmployeeIds?.some(id => String(id) === String(effectiveEmpId)));
+                }).map(project => ({ ...project, role: 'panel' }));
+                const guideAssignments = projects.filter(project =>
+                    String(project.guideFaculty?._id || project.guideFaculty) === String(effectiveFacultyId)
+                ).map(project => ({ ...project, role: 'guide' }));
+                setAssignments({ panel: panelAssignments, guide: guideAssignments });
 
-                // Handle Marks
-                const submittedMarks = marksRes.status === 'fulfilled' ? marksRes.value.data.data.student_marks || marksRes.value.data.data : [];
-
-                const marksList = Array.isArray(submittedMarks) ? submittedMarks : [];
+                const schema = dataFrom(schemaRes).data;
+                if (!schema) throw new Error('Reviews are not configured for this programme and academic year.');
+                const myRequests = dataFrom(requestsRes).data;
+                const markData = dataFrom(marksRes).data;
+                const marksList = markData?.student_marks || (Array.isArray(markData) ? markData : []);
 
                 // Transform Data
                 setConfiguredReviews((schema.reviews || []).filter(r => r.isActive !== false));
@@ -295,32 +281,11 @@ export const useFacultyReviews = (facultyId, filters = {}) => {
 
                 setReviews(adaptedReviews);
 
-                // For the "My Assignments" view (unfiltered by marking schema)
-                const pAssignments = projects.filter(project => {
-                    const assignedPanel = project.panel;
-                    const panelMembers = assignedPanel?.members || [];
-                    const panelEmpIds = assignedPanel?.facultyEmployeeIds || [];
-
-                    const isInP = panelMembers.some(m => String(m.faculty?._id || m.faculty) === String(effectiveFacultyId)) ||
-                        (effectiveEmpId && panelEmpIds.some(eid => String(eid) === String(effectiveEmpId)));
-                    return isInP;
-                }).map(p => ({ ...p, role: 'panel' }));
-
-                const gAssignments = projects.filter(project => {
-                    return String(project.guideFaculty?._id || project.guideFaculty) === String(effectiveFacultyId);
-                }).map(p => ({ ...p, role: 'guide' }));
-
-                setAssignments({
-                    panel: pAssignments,
-                    guide: gAssignments
-                });
-
                 setError(null);
             } catch (err) {
                 if (cancelled) return;
                 setReviews([]);
                 setConfiguredReviews([]);
-                setAssignments({ panel: [], guide: [] });
                 setError(err.response?.data?.message || err.message || 'Failed to load reviews. Please retry.');
             } finally {
                 if (!cancelled) setLoading(false);
