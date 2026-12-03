@@ -297,18 +297,22 @@ export class ReportService {
             const projectsInScope = new Set();
             const studentsInScope = new Set();
             const expected = new Map();
+            let projectReviewAssignments = 0;
+            let studentReviewAssignments = 0;
             const submissionKey = (project, student, review, faculty) => JSON.stringify([project, student, review, faculty]);
 
             for (const project of projects) {
+                const studentIds = new Set(project.students.map(String));
                 for (const review of reviewNames) {
                     const assigned = review ? panelForReview(project, review) : project.panel;
                     if (String(assigned) !== panelId) continue;
                     projectsInScope.add(String(project._id));
-                    for (const student of project.students) {
-                        const studentId = String(student);
+                    projectReviewAssignments++;
+                    studentReviewAssignments += studentIds.size;
+                    for (const studentId of studentIds) {
                         studentsInScope.add(studentId);
                         for (const faculty of facultyIds) {
-                            expected.set(submissionKey(project._id, student, review, faculty), studentId);
+                            expected.set(submissionKey(project._id, studentId, review, faculty), studentId);
                         }
                     }
                 }
@@ -339,6 +343,9 @@ export class ReportService {
                 panelMemberCount: facultyIds.length,
                 totalProjects: projectsInScope.size,
                 totalStudents: studentsInScope.size,
+                projectReviewAssignments,
+                studentReviewAssignments,
+                expectedProjectEvaluations: facultyIds.length * projectReviewAssignments,
                 expectedSubmissions: expected.size,
                 marksSubmitted: submitted.size,
                 pending,

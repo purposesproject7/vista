@@ -157,17 +157,20 @@ test("master panels export both roster formats, employee IDs and configured spec
 
 test("panel status separates 34 outstanding submissions from 17 students, with review overrides", async () => {
   const panels = await coordinatorReport("panel-marks-entry");
-  const { totalProjects, totalStudents, panelMemberCount, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks } =
+  const { totalProjects, totalStudents, panelMemberCount, projectReviewAssignments, studentReviewAssignments,
+    expectedProjectEvaluations, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks } =
     panels.find(row => row.panelName === "Panel 2");
   assert.deepEqual(
-    { totalProjects, totalStudents, panelMemberCount, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks },
-    { totalProjects: 7, totalStudents: 17, panelMemberCount: 2, expectedSubmissions: 34,
-      marksSubmitted: 0, pending: 34, studentsWithPendingMarks: 17 },
+    { totalProjects, totalStudents, panelMemberCount, projectReviewAssignments, studentReviewAssignments,
+      expectedProjectEvaluations, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks },
+    { totalProjects: 7, totalStudents: 17, panelMemberCount: 2, projectReviewAssignments: 7, studentReviewAssignments: 17,
+      expectedProjectEvaluations: 14, expectedSubmissions: 34, marksSubmitted: 0, pending: 34, studentsWithPendingMarks: 17 },
   );
   const selected = await coordinatorReport("panel-marks-entry", { panelId: alternatePanel._id });
   assert.equal(selected.length, 1);
   const [replacement] = readExcelRows(selected);
   assert.equal(replacement.panelName, "Review Panel");
+  assert.equal(replacement.expectedProjectEvaluations, 1);
   assert.equal(replacement.expectedSubmissions, 2);
   assert.equal(replacement.marksSubmitted, 1);
   assert.equal(replacement.pending, 1);

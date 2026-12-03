@@ -50,6 +50,42 @@ function serializableReportRow(row, headings) {
     ]));
 }
 
+const marksHeadings = {
+    reviewName: 'Review',
+    guideMarks: 'Guide Marks',
+    panelMarks: 'Panel Marks (average of submitted panel scores)',
+    'Evaluated By (Count)': 'Panel Evaluators (submitted count)',
+    total: 'Total (guide marks + panel average)',
+};
+
+const reportHeadings = {
+    'panel-marks-entry': {
+        panelName: 'Panel',
+        members: 'Panel Members',
+        panelMemberCount: 'Panel Member Count',
+        totalProjects: 'Projects (unique)',
+        totalStudents: 'Students (unique)',
+        projectReviewAssignments: 'Project Assignments Across Reviews',
+        studentReviewAssignments: 'Student Assignments Across Reviews',
+        expectedProjectEvaluations: 'Expected Project Evaluations (panel members × project assignments)',
+        expectedSubmissions: 'Expected Mark Submissions (panel members × student assignments)',
+        marksSubmitted: 'Submitted Marks',
+        pending: 'Pending Marks (expected − submitted)',
+        studentsWithPendingMarks: 'Students With Pending Marks (unique)',
+        status: 'Status',
+    },
+    'student-marks-range': {
+        marks: 'Total Marks (guide scores + per-review panel averages)',
+    },
+    'faculty-workload': {
+        totalWorkload: 'Total Workload (projects guided + panels assigned)',
+    },
+    'marks-distribution': {
+        range: 'Score Range (earned marks ÷ graded maximum)',
+        percentageOfStudents: 'Share of Graded Students',
+    },
+};
+
 export function buildReportWorkbook(type, data) {
     const workbook = XLSX.utils.book_new();
     const appendSheet = (name, rows, headings = {}) => {
@@ -81,11 +117,9 @@ export function buildReportWorkbook(type, data) {
             ...row,
             reviewName: row.reviewName || reviewType || 'N/A',
         }));
-        appendSheet('Report Data', rows, { reviewName: 'Review' });
-    } else if (type === 'panel-marks-entry') {
-        appendSheet('Report Data', data.map(({ pending, ...row }) => ({ ...row, pendingSubmissions: pending })));
+        appendSheet('Report Data', rows, marksHeadings);
     } else if (Array.isArray(data)) {
-        appendSheet('Report Data', data);
+        appendSheet('Report Data', data, reportHeadings[type]);
     } else {
         appendSheet('Data', Object.keys(data).length ? [data] : []);
     }
