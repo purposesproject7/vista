@@ -21,6 +21,7 @@ const OrganizationSettings = ({
         <ProgramSettings
           schools={schools}
           programs={programs}
+          years={years}
           onUpdate={onUpdatePrograms}
         />
       </section>

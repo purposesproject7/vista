@@ -8,6 +8,7 @@ import helmet from "helmet";
 
 import connectDB from "./utils/db.js";
 import { logger } from "./utils/logger.js";
+import { startReviewReminderScheduler } from "./services/reviewReminderService.js";
 
 import correlationId from "./middlewares/correlationId.js";
 import requestLogger from "./middlewares/requestLogger.js";
@@ -24,7 +25,10 @@ import studentRouter from "./routes/studentRoutes.js";
 import projectRouter from "./routes/projectRoutes.js";
 
 dotenv.config();
-connectDB();
+let stopReviewReminders = () => {};
+connectDB().then(() => {
+  stopReviewReminders = startReviewReminderScheduler();
+});
 
 const app = express();
 
@@ -162,6 +166,7 @@ const gracefulShutdown = async (signal) => {
     message: `Received ${signal}. Closing server gracefully...`,
   });
 
+  stopReviewReminders();
   server.close(async () => {
     logger.info("server_closed", { message: "HTTP server closed" });
 

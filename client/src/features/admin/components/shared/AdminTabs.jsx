@@ -8,6 +8,7 @@ import {
   ChartBarIcon,
   Cog6ToothIcon,
   ClipboardDocumentListIcon,
+  ClipboardDocumentCheckIcon,
   MegaphoneIcon,
   UsersIcon,
   ShieldCheckIcon,
@@ -70,6 +71,13 @@ const AdminTabs = () => {
       path: "/admin/reports",
       icon: ChartBarIcon,
       description: "Generate reports",
+    },
+    {
+      id: "marks-status",
+      label: "Marks Status",
+      path: "/admin/marks-status",
+      icon: ClipboardDocumentCheckIcon,
+      description: "Check faculty submissions and send alerts",
     },
     {
       id: "requests",

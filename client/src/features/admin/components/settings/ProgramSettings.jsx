@@ -1,5 +1,6 @@
 // src/features/admin/components/settings/ProgramSettings.jsx
 import React, { useState, useEffect } from "react";
+import BestProjectSettings from "./BestProjectSettings";
 import Card from "../../../../shared/components/Card";
 import Button from "../../../../shared/components/Button";
 import Input from "../../../../shared/components/Input";
@@ -18,13 +19,14 @@ import {
   deleteProgram,
 } from "../../services/adminApi";
 
-const ProgramSettings = ({ schools, programs, onUpdate }) => {
+const ProgramSettings = ({ schools, programs, years, onUpdate }) => {
   const [programsBySchool, setProgramsBySchool] = useState(programs);
 
   // Sync with props when they change
   useEffect(() => {
     setProgramsBySchool(programs);
   }, [programs]);
+  const [awardDepartment, setAwardDepartment] = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [editingProgram, setEditingProgram] = useState(null);
   const [formData, setFormData] = useState({
@@ -196,7 +198,10 @@ const ProgramSettings = ({ schools, programs, onUpdate }) => {
                               ({program.code})
                             </span>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap justify-end gap-2">
+                            <Button variant="secondary" size="sm" onClick={() => setAwardDepartment(program)}>
+                              Best Project
+                            </Button>
                             <Button
                               variant="secondary"
                               size="sm"
@@ -229,6 +234,10 @@ const ProgramSettings = ({ schools, programs, onUpdate }) => {
           )}
         </div>
       </Card>
+
+      {awardDepartment && (
+        <BestProjectSettings department={awardDepartment} years={years} onClose={() => setAwardDepartment(null)} />
+      )}
 
       <Modal
         isOpen={showModal}

@@ -38,6 +38,13 @@ export function extractPrimaryContext(faculty) {
   return { school, program };
 }
 
+export function panelForReview(project, reviewType) {
+  const assignments = project.reviewPanels || [];
+  const override = assignments.find(item => item.reviewType === reviewType) ||
+    assignments.find(item => reviewNamesMatch(item.reviewType, reviewType));
+  return override ? override.panel : project.panel;
+}
+
 /**
  * Determine faculty type for a project (guide or panel)
  */
@@ -61,9 +68,8 @@ export async function getFacultyTypeForProject(facultyId, projectId, reviewType 
     }
   }
   const canonicalReviewType = review?.reviewName || reviewType;
-  const override = canonicalReviewType && project.reviewPanels?.find(rp => reviewNamesMatch(rp.reviewType, canonicalReviewType));
   // A review-specific panel replaces the main panel for this review.
-  const isPanel = reviewType ? belongs(override ? override.panel : project.panel) :
+  const isPanel = reviewType ? belongs(panelForReview(project, canonicalReviewType)) :
     belongs(project.panel) || project.reviewPanels?.some(rp => belongs(rp.panel));
   const allowedGuide = isGuide && (!review || ['guide', 'both'].includes(review.facultyType));
   const allowedPanel = isPanel && (!review || ['panel', 'both'].includes(review.facultyType));
