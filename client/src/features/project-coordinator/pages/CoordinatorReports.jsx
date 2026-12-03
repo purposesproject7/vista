@@ -96,7 +96,7 @@ const CoordinatorReports = () => {
         {
             id: 'panel-marks-entry',
             name: 'Panel Marks Entry Status',
-            description: 'Compare students and mark submissions. Each assigned evaluator submits one entry per student and panel review.',
+            description: 'Expected project evaluations count each panel member per assigned project and review. Expected mark submissions count each panel member per student and review.',
             icon: ClipboardDocumentCheckIcon,
             filters: ['panelId'],
             color: 'green'

@@ -41,34 +41,85 @@ const processTimeSheetData = (data, workbook, utils) => {
 
 // Excel cells are scalar. SheetJS treats object values as cell descriptors,
 // so raw MongoDB arrays and populated objects would disappear on export.
-function serializableReportRow(row) {
+function serializableReportRow(row, headings) {
     return Object.fromEntries(Object.entries(row).map(([key, value]) => [
-        key,
+        headings[key] || key,
         Array.isArray(value)
             ? value.map(item => item !== null && typeof item === 'object' ? JSON.stringify(item) : item).join(', ')
             : value !== null && typeof value === 'object' ? JSON.stringify(value) : value,
     ]));
 }
 
+const marksHeadings = {
+    reviewName: 'Review',
+    guideMarks: 'Guide Marks',
+    panelMarks: 'Panel Marks (average of submitted panel scores)',
+    'Evaluated By (Count)': 'Panel Evaluators (submitted count)',
+    total: 'Total (guide marks + panel average)',
+};
+
+const reportHeadings = {
+    'panel-marks-entry': {
+        panelName: 'Panel',
+        members: 'Panel Members',
+        panelMemberCount: 'Panel Member Count',
+        totalProjects: 'Projects (unique)',
+        totalStudents: 'Students (unique)',
+        projectReviewAssignments: 'Project Assignments Across Reviews',
+        studentReviewAssignments: 'Student Assignments Across Reviews',
+        expectedProjectEvaluations: 'Expected Project Evaluations (panel members × project assignments)',
+        expectedSubmissions: 'Expected Mark Submissions (panel members × student assignments)',
+        marksSubmitted: 'Submitted Marks',
+        pending: 'Pending Marks (expected − submitted)',
+        studentsWithPendingMarks: 'Students With Pending Marks (unique)',
+        status: 'Status',
+    },
+    'student-marks-range': {
+        marks: 'Total Marks (guide scores + per-review panel averages)',
+    },
+    'faculty-workload': {
+        totalWorkload: 'Total Workload (projects guided + panels assigned)',
+    },
+    'marks-distribution': {
+        range: 'Score Range (earned marks ÷ graded maximum)',
+        percentageOfStudents: 'Share of Graded Students',
+    },
+};
+
 export function buildReportWorkbook(type, data) {
     const workbook = XLSX.utils.book_new();
-    const appendSheet = (name, rows) => {
+    const appendSheet = (name, rows, headings = {}) => {
         const sheet = rows.length
-            ? XLSX.utils.json_to_sheet(rows.map(serializableReportRow))
+            ? XLSX.utils.json_to_sheet(rows.map(row => serializableReportRow(row, headings)))
             : XLSX.utils.aoa_to_sheet([['No records found']]);
+        if (rows.length && Object.keys(headings).length) {
+            const lastColumn = XLSX.utils.decode_range(sheet['!ref']).e.c;
+            sheet['!cols'] = Array.from({ length: lastColumn + 1 }, (_, column) => {
+                const address = XLSX.utils.encode_cell({ r: 0, c: column });
+                return { wch: Math.max(14, String(sheet[address]?.v || '').length + 2) };
+            });
+        }
         XLSX.utils.book_append_sheet(workbook, sheet, name);
     };
 
     if (type === 'master-report') {
-        for (const name of ['Students', 'Faculty', 'Projects', 'Marks', 'Panels']) {
+        appendSheet('Students', data.students || [], {
+            guideMarks: 'Guide Marks (sum of review scores)',
+            panelMarks: 'Panel Marks (sum of per-review averages)',
+        });
+        for (const name of ['Faculty', 'Projects', 'Marks', 'Panels']) {
             appendSheet(name, data[name.toLowerCase()] || []);
         }
     } else if (type === 'faculty-time-sheet') {
         processTimeSheetData(data, workbook, XLSX.utils);
-    } else if (type === 'panel-marks-entry') {
-        appendSheet('Report Data', data.map(({ pending, ...row }) => ({ ...row, pendingSubmissions: pending })));
+    } else if (type === 'comprehensive-marks' || type === 'student-complete-details') {
+        const rows = data.map(({ reviewType, ...row }) => ({
+            ...row,
+            reviewName: row.reviewName || reviewType || 'N/A',
+        }));
+        appendSheet('Report Data', rows, marksHeadings);
     } else if (Array.isArray(data)) {
-        appendSheet('Report Data', data);
+        appendSheet('Report Data', data, reportHeadings[type]);
     } else {
         appendSheet('Data', Object.keys(data).length ? [data] : []);
     }

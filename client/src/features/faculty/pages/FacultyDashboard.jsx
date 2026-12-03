@@ -8,7 +8,7 @@ import PastReviewsSection from '../components/PastReviewsSection';
 import MarkEntryModal from '../components/MarkEntryModal';
 import FacultyAcademicContextSelector from '../components/FacultyAcademicContextSelector';
 import Button from '../../../shared/components/Button';
-import { CalendarIcon, AcademicCapIcon, UserGroupIcon } from '@heroicons/react/24/outline';
+import { CalendarIcon, AcademicCapIcon, ChevronDownIcon, UserGroupIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../../../shared/hooks/useAuth';
 import PPTApprovalSection from '../components/PPTApprovalSection';
 import MergeTeamsModal from '../components/MergeTeamsModal';
@@ -191,14 +191,14 @@ const FacultyDashboard = () => {
 
                     {!loading && filters.role === 'guide' && (
                         <section className="animate-slideUp mb-10">
-                            <div className="flex items-center justify-between mb-6">
+                            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                                 <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
                                     <div className="bg-blue-100 p-1.5 rounded-lg">
                                         <UserGroupIcon className="w-5 h-5 text-blue-600" />
                                     </div>
                                     My Guided Teams
                                 </h2>
-                                <div className="flex items-center gap-3">
+                                <div className="flex flex-wrap items-center gap-3">
                                     <span className="px-3 py-1 bg-blue-50 text-blue-600 text-[10px] font-bold uppercase tracking-wider rounded-full border border-blue-100">
                                         {guideAssignments?.length || 0} teams
                                     </span>
@@ -214,16 +214,20 @@ const FacultyDashboard = () => {
                                         </Button>
                                     )}
                                     <button
+                                        type="button"
+                                        aria-expanded={isTeamsExpanded}
+                                        aria-controls="guided-teams"
                                         onClick={() => setIsTeamsExpanded(prev => !prev)}
-                                        className="text-xs text-slate-500 hover:text-slate-700 underline"
+                                        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-blue-300 bg-white px-4 py-2 text-sm font-semibold text-blue-700 shadow-sm transition-colors hover:border-blue-500 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                                     >
-                                        {isTeamsExpanded ? 'Hide' : 'Show'}
+                                        {isTeamsExpanded ? 'Hide Teams' : 'Show Teams'}
+                                        <ChevronDownIcon aria-hidden="true" className={`h-4 w-4 ${isTeamsExpanded ? 'rotate-180' : ''}`} />
                                     </button>
                                 </div>
                             </div>
 
-                            {isTeamsExpanded && (
-                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                            {isTeamsExpanded ? (
+                                <div id="guided-teams" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                                     {guideAssignments?.map((project) => (
                                         <div key={project._id} className="bg-white rounded-2xl p-5 border border-slate-100 shadow-sm hover:shadow-md hover:border-blue-200 transition-all group">
                                             <div className="flex justify-between items-start mb-4">
@@ -276,7 +280,7 @@ const FacultyDashboard = () => {
                                         </div>
                                     )}
                                 </div>
-                            )}
+                            ) : <div id="guided-teams" hidden />}
                         </section>
                     )}
 

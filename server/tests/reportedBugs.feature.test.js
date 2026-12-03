@@ -105,19 +105,38 @@ function readExcelRows(rows) {
   return XLSX.utils.sheet_to_json(downloaded.Sheets.Report);
 }
 
-test("master report has readable submitted guide and panel scores even without student mark references", async () => {
+test("master report exports numeric submitted scores even without student mark references", async () => {
   const data = await coordinatorReport("master-report");
   const rows = readExcelRows(data.students);
   const graded = rows.find(row => row.regNo === students[17].regNo);
-  assert.match(graded.guideMarks, /Review I: 0\/20/);
-  assert.match(graded.panelMarks, /Review II.*16\.5\/20/);
-  assert.equal(rows.find(row => row.regNo === students[0].regNo).panelMarks, "");
+  assert.equal(graded.guideMarks, 0);
+  assert.equal(graded.panelMarks, 16.5);
+  assert.equal(rows.find(row => row.regNo === students[0].regNo).panelMarks, undefined);
   assert.ok(!rows.some(row => Object.hasOwn(row, "password")));
   assert.equal(data.marks.length, 2);
   const params = new URLSearchParams({ ...otherContext, type: "master-report" });
   const other = await call("admin", "GET", `/admin/reports?${params}`);
   assert.equal(other.status, 200);
-  assert.equal(other.body.data.students[0].panelMarks, "");
+  assert.equal(other.body.data.students[0].panelMarks, null);
+});
+
+test("master panel totals average distinct evaluators per review before summing review scores", async () => {
+  const extra = await Marks.create([
+    { ...context, student: students[17]._id, project: gradedTeam._id, reviewType: "review_2_8420",
+      faculty: accounts.panelist2._id, facultyType: "panel", totalMarks: 18.5, maxTotalMarks: 20,
+      isSubmitted: true, submittedAt: new Date() },
+    { ...context, student: students[17]._id, project: gradedTeam._id, reviewType: "review_2_8420",
+      faculty: accounts.panelist._id, facultyType: "panel", totalMarks: 13.5, maxTotalMarks: 20, isSubmitted: true },
+    { ...context, student: students[17]._id, project: gradedTeam._id, reviewType: "Archived review",
+      faculty: accounts.panelist._id, facultyType: "panel", totalMarks: 8, maxTotalMarks: 20, isSubmitted: true },
+  ]);
+  try {
+    const data = await coordinatorReport("master-report");
+    assert.equal(data.students.find(row => row.regNo === students[17].regNo).panelMarks, 24);
+    assert.ok(data.marks.some(mark => mark.reviewType === "Review II"), "detailed mark records keep their stored review IDs");
+  } finally {
+    await Marks.deleteMany({ _id: { $in: extra.map(mark => mark._id) } });
+  }
 });
 
 test("master panels export both roster formats, employee IDs and configured specializations", async () => {
@@ -138,17 +157,20 @@ test("master panels export both roster formats, employee IDs and configured spec
 
 test("panel status separates 34 outstanding submissions from 17 students, with review overrides", async () => {
   const panels = await coordinatorReport("panel-marks-entry");
-  const { totalProjects, totalStudents, panelMemberCount, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks } =
+  const { totalProjects, totalStudents, panelMemberCount, projectReviewAssignments, studentReviewAssignments,
+    expectedProjectEvaluations, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks } =
     panels.find(row => row.panelName === "Panel 2");
   assert.deepEqual(
-    { totalProjects, totalStudents, panelMemberCount, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks },
-    { totalProjects: 7, totalStudents: 17, panelMemberCount: 2, expectedSubmissions: 34,
-      marksSubmitted: 0, pending: 34, studentsWithPendingMarks: 17 },
+    { totalProjects, totalStudents, panelMemberCount, projectReviewAssignments, studentReviewAssignments,
+      expectedProjectEvaluations, expectedSubmissions, marksSubmitted, pending, studentsWithPendingMarks },
+    { totalProjects: 7, totalStudents: 17, panelMemberCount: 2, projectReviewAssignments: 7, studentReviewAssignments: 17,
+      expectedProjectEvaluations: 14, expectedSubmissions: 34, marksSubmitted: 0, pending: 34, studentsWithPendingMarks: 17 },
   );
   const selected = await coordinatorReport("panel-marks-entry", { panelId: alternatePanel._id });
   assert.equal(selected.length, 1);
   const [replacement] = readExcelRows(selected);
   assert.equal(replacement.panelName, "Review Panel");
+  assert.equal(replacement.expectedProjectEvaluations, 1);
   assert.equal(replacement.expectedSubmissions, 2);
   assert.equal(replacement.marksSubmitted, 1);
   assert.equal(replacement.pending, 1);

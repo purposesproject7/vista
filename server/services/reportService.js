@@ -10,6 +10,11 @@ import Panel from "../models/panelSchema.js";
 import MasterData from "../models/masterDataSchema.js";
 import ActivityLogService from "./activityLogService.js";
 
+function averagePanelMarks(panelMarks) {
+    if (!panelMarks.size) return null;
+    return [...panelMarks.values()].reduce((sum, marks) => sum + marks, 0) / panelMarks.size;
+}
+
 export class ReportService {
     /**
      * Main entry point to generate reports based on type works
@@ -64,28 +69,11 @@ export class ReportService {
             Marks.find(marksQuery)
                 .populate("student", "name regNo school program academicYear")
                 .populate("project", "name")
-                .populate("faculty", "name employeeId")
-                .lean(),
+                .sort({ submittedAt: 1, updatedAt: 1, _id: 1 }).lean(),
             Panel.find(baseQuery).populate("members.faculty", "name employeeId isActive").lean(),
         ]);
 
-        const submittedByStudent = new Map();
-        for (const mark of marks) {
-            if (!mark.isSubmitted || !mark.student) continue;
-            const studentId = String(mark.student._id);
-            if (!submittedByStudent.has(studentId)) submittedByStudent.set(studentId, { guide: [], panel: [] });
-            const evaluator = mark.faculty?.name || mark.faculty?.employeeId;
-            const label = mark.facultyType === "panel" && evaluator ? `${mark.reviewType} (${evaluator})` : mark.reviewType;
-            submittedByStudent.get(studentId)[mark.facultyType]?.push(`${label}: ${mark.totalMarks}/${mark.maxTotalMarks}`);
-        }
-        const formattedStudents = students.map(student => {
-            const marks = submittedByStudent.get(String(student._id));
-            return {
-                ...student,
-                guideMarks: marks?.guide.sort().join("\n") || "",
-                panelMarks: marks?.panel.sort().join("\n") || "",
-            };
-        });
+        const formattedStudents = await this._masterStudentRows(students, marks);
 
         const formattedMarks = marks.map(m => {
             const markObj = { ...m };
@@ -97,7 +85,6 @@ export class ReportService {
             markObj.projectName = m.project?.name || "Unknown";
             markObj.studentId = m.student?._id || m.student;
             markObj.projectId = m.project?._id || m.project;
-            markObj.faculty = m.faculty?._id || m.faculty;
             
             // Delete the populated objects to avoid [object Object] in Excel
             delete markObj.student;
@@ -132,6 +119,41 @@ export class ReportService {
             marks: formattedMarks,
             panels: formattedPanels,
         };
+    }
+
+    static async _masterStudentRows(students, marks) {
+        const submitted = marks.filter(mark => mark.isSubmitted && mark.student)
+            .map(mark => ({ ...mark }));
+        // Keep the detailed Marks sheet's review IDs as stored.
+        await this._normalizeReviewIds(submitted, students);
+
+        const reviewsByStudent = new Map();
+        for (const mark of submitted) {
+            const studentId = String(mark.student._id);
+            if (!reviewsByStudent.has(studentId)) reviewsByStudent.set(studentId, new Map());
+            const reviews = reviewsByStudent.get(studentId);
+            const key = JSON.stringify([mark.project?._id || mark.project, mark.reviewType]);
+            if (!reviews.has(key)) reviews.set(key, { guide: null, panel: new Map() });
+            const review = reviews.get(key);
+            if (mark.facultyType === "guide") review.guide = mark.totalMarks;
+            else if (mark.facultyType === "panel") review.panel.set(String(mark.faculty), mark.totalMarks);
+        }
+
+        return students.map(student => {
+            let guideMarks = null;
+            let panelMarks = null;
+            const reviews = reviewsByStudent.get(String(student._id));
+            for (const { guide, panel } of reviews?.values() || []) {
+                if (guide !== null) guideMarks = (guideMarks ?? 0) + guide;
+                const panelAverage = averagePanelMarks(panel);
+                if (panelAverage !== null) panelMarks = (panelMarks ?? 0) + panelAverage;
+            }
+            return {
+                ...student,
+                guideMarks: guideMarks === null ? null : Number(guideMarks.toFixed(2)),
+                panelMarks: panelMarks === null ? null : Number(panelMarks.toFixed(2)),
+            };
+        });
     }
 
     static async _panelFacultyByEmployeeId(panels) {
@@ -275,18 +297,22 @@ export class ReportService {
             const projectsInScope = new Set();
             const studentsInScope = new Set();
             const expected = new Map();
+            let projectReviewAssignments = 0;
+            let studentReviewAssignments = 0;
             const submissionKey = (project, student, review, faculty) => JSON.stringify([project, student, review, faculty]);
 
             for (const project of projects) {
+                const studentIds = new Set(project.students.map(String));
                 for (const review of reviewNames) {
                     const assigned = review ? panelForReview(project, review) : project.panel;
                     if (String(assigned) !== panelId) continue;
                     projectsInScope.add(String(project._id));
-                    for (const student of project.students) {
-                        const studentId = String(student);
+                    projectReviewAssignments++;
+                    studentReviewAssignments += studentIds.size;
+                    for (const studentId of studentIds) {
                         studentsInScope.add(studentId);
                         for (const faculty of facultyIds) {
-                            expected.set(submissionKey(project._id, student, review, faculty), studentId);
+                            expected.set(submissionKey(project._id, studentId, review, faculty), studentId);
                         }
                     }
                 }
@@ -317,6 +343,9 @@ export class ReportService {
                 panelMemberCount: facultyIds.length,
                 totalProjects: projectsInScope.size,
                 totalStudents: studentsInScope.size,
+                projectReviewAssignments,
+                studentReviewAssignments,
+                expectedProjectEvaluations: facultyIds.length * projectReviewAssignments,
                 expectedSubmissions: expected.size,
                 marksSubmitted: submitted.size,
                 pending,
@@ -425,10 +454,7 @@ export class ReportService {
             for (const [reviewType, { review, guide, panel }] of rows) {
                 const expectsGuide = review?.facultyType !== "panel";
                 const expectsPanel = review?.facultyType !== "guide";
-                const panelScores = [...panel.values()];
-                const panelAverage = panelScores.length
-                    ? panelScores.reduce((sum, score) => sum + score, 0) / panelScores.length
-                    : null;
+                const panelAverage = averagePanelMarks(panel);
                 const assignedPanel = project && (reviewType === "N/A" ? project.panel : panelForReview(project, reviewType));
                 results.push({
                     regNo: student.regNo,
@@ -440,7 +466,7 @@ export class ReportService {
                     reviewName: review?.displayName || reviewType,
                     guideMarks: guide ?? (expectsGuide ? "Pending" : "N/A"),
                     panelMarks: panelAverage === null ? (expectsPanel ? "Pending" : "N/A") : Number(panelAverage.toFixed(2)),
-                    "Evaluated By (Count)": panelScores.length || "N/A",
+                    "Evaluated By (Count)": panel.size || "N/A",
                     total: Number(((guide ?? 0) + (panelAverage ?? 0)).toFixed(2)),
                 });
             }
