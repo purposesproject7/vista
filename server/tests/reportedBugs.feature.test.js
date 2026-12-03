@@ -112,3 +112,19 @@ test("master report has readable submitted guide and panel scores even without s
   assert.equal(other.status, 200);
   assert.equal(other.body.data.students[0].panelMarks, "");
 });
+
+test("master panels export both roster formats, employee IDs and configured specializations", async () => {
+  const data = await coordinatorReport("master-report");
+  const rows = readExcelRows(data.panels);
+  const panel = rows.find(row => row.panelName === "Panel 2");
+  assert.equal(panel.facultyEmployeeIds, "PANELIST, PANELIST2");
+  assert.equal(panel.members, "panelist (PANELIST), panelist2 (PANELIST2)");
+  assert.equal(panel.specializations, "Data Science, Systems");
+
+  const employeeOnly = rows.find(row => row.panelName === "Review Panel");
+  assert.equal(employeeOnly.facultyEmployeeIds, "PANELIST2");
+  assert.equal(employeeOnly.members, "panelist2 (PANELIST2)");
+  const empty = rows.find(row => row.panelName === "Empty Panel");
+  assert.equal(empty.members, "");
+  assert.equal(empty.specializations, "");
+});

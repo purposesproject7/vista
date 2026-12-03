@@ -65,7 +65,7 @@ export class ReportService {
                 .populate("project", "name")
                 .populate("faculty", "name employeeId")
                 .lean(),
-            Panel.find(baseQuery).populate("members.faculty", "-password").lean(),
+            Panel.find(baseQuery).populate("members.faculty", "name employeeId isActive").lean(),
         ]);
 
         const submittedByStudent = new Map();
@@ -111,13 +111,52 @@ export class ReportService {
             return markObj;
         });
 
+        const facultyByEmployeeId = await this._panelFacultyByEmployeeId(panels);
+        const formattedPanels = panels.map(panel => {
+            const roster = this._panelRoster(panel, facultyByEmployeeId);
+            return {
+                ...panel,
+                facultyEmployeeIds: roster.map(member => member.employeeId).filter(Boolean).join(", "),
+                members: roster.map(member => member.name && member.employeeId
+                    ? `${member.name} (${member.employeeId})`
+                    : member.name || member.employeeId).join(", "),
+                specializations: (panel.specializations || []).join(", "),
+            };
+        });
+
         return {
             students: formattedStudents,
             faculty,
             projects,
             marks: formattedMarks,
-            panels,
+            panels: formattedPanels,
         };
+    }
+
+    static async _panelFacultyByEmployeeId(panels) {
+        const employeeIds = [...new Set(panels.flatMap(panel => [
+            ...(panel.facultyEmployeeIds || []),
+            ...(panel.members || []).map(member => member.facultyEmployeeId),
+        ]).filter(Boolean))];
+        const faculty = employeeIds.length
+            ? await Faculty.find({ employeeId: { $in: employeeIds } }).select("name employeeId isActive").lean()
+            : [];
+        return new Map(faculty.map(member => [member.employeeId, member]));
+    }
+
+    static _panelRoster(panel, facultyByEmployeeId) {
+        const roster = new Map();
+        for (const member of panel.members || []) {
+            const employeeId = member.faculty?.employeeId || member.facultyEmployeeId;
+            const faculty = member.faculty || facultyByEmployeeId.get(employeeId);
+            if (faculty || employeeId) roster.set(employeeId || String(faculty._id), faculty || { employeeId });
+        }
+        for (const employeeId of panel.facultyEmployeeIds || []) {
+            if (employeeId && !roster.has(employeeId)) {
+                roster.set(employeeId, facultyByEmployeeId.get(employeeId) || { employeeId });
+            }
+        }
+        return [...roster.values()];
     }
 
     /**
