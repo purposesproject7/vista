@@ -65,6 +65,8 @@ export function buildReportWorkbook(type, data) {
         }
     } else if (type === 'faculty-time-sheet') {
         processTimeSheetData(data, workbook, XLSX.utils);
+    } else if (type === 'panel-marks-entry') {
+        appendSheet('Report Data', data.map(({ pending, ...row }) => ({ ...row, pendingSubmissions: pending })));
     } else if (Array.isArray(data)) {
         appendSheet('Report Data', data);
     } else {

@@ -1,4 +1,5 @@
 import MarkingSchema from "../models/markingSchema.js";
+import { panelForReview } from "../utils/facultyHelpers.js";
 import { resolveReview, reviewNamesMatch } from "../utils/reviewIdentity.js";
 import { canonicalContext, contextFields, contextValue, contextError, readMasterContext } from "../utils/academicContext.js";
 import Student from "../models/studentSchema.js";
@@ -249,43 +250,79 @@ export class ReportService {
      * 3. Panel Marks Entry Status
      */
     static async generatePanelStatusReport(filters) {
-        const panels = await Panel.find(this._buildMatchQuery(filters)).populate("members.faculty", "name employeeId").lean();
+        const query = this._buildMatchQuery(filters);
+        if (filters.panelId) query._id = filters.panelId;
+        const panels = await Panel.find(query).populate("members.faculty", "name employeeId isActive").lean();
+        const facultyByEmployeeId = await this._panelFacultyByEmployeeId(panels);
         const results = [];
         for (const panel of panels) {
             const context = { school: panel.school, program: panel.program, academicYear: panel.academicYear };
-            const [projects, schema, employeeMembers] = await Promise.all([
-                Project.find({ ...context, $or: [{ panel: panel._id }, { 'reviewPanels.panel': panel._id }] }).lean(),
+            const [projects, schema] = await Promise.all([
+                Project.find({
+                    ...context, status: { $in: ["active", "completed"] },
+                    $or: [{ panel: panel._id }, { "reviewPanels.panel": panel._id }],
+                }).select("students panel reviewPanels").lean(),
                 MarkingSchema.findOne(context).lean(),
-                Faculty.find({ employeeId: { $in: panel.facultyEmployeeIds || [] } }).select('name employeeId').lean(),
             ]);
-            const members = new Map([...employeeMembers, ...(panel.members || []).map(member => member.faculty).filter(Boolean)].map(member => [String(member._id || member), member]));
-            const facultyIds = [...members.keys()];
-            const studentIds = [...new Set(projects.flatMap(project => (project.students || []).map(String)))];
-            const marks = await Marks.find({ project: { $in: projects.map(project => project._id) }, student: { $in: studentIds }, faculty: { $in: facultyIds }, facultyType: 'panel', isSubmitted: true }).lean();
-            let expectedMarks, submittedMarksCount;
-            if (schema) {
-                const expected = new Set(), submitted = new Set();
-                const reviews = (schema.reviews || []).filter(review => review.isActive !== false && ['panel', 'both'].includes(review.facultyType));
-                for (const project of projects) {
-                    for (const review of reviews) {
-                        const override = project.reviewPanels?.find(assignment => reviewNamesMatch(assignment.reviewType, review.reviewName));
-                        const assigned = override ? override.panel : project.panel;
-                        if (String(assigned?._id || assigned) !== String(panel._id)) continue;
-                        for (const student of project.students || []) for (const faculty of facultyIds) expected.add(`${project._id}|${student}|${review.reviewName}|${faculty}`);
+            const roster = this._panelRoster(panel, facultyByEmployeeId);
+            const facultyIds = roster.filter(member => member._id).map(member => member._id);
+            const panelId = String(panel._id);
+            // Legacy panels without a rubric had one evaluation per assigned student and evaluator.
+            const reviewNames = schema
+                ? schema.reviews.filter(review => review.isActive !== false && ["panel", "both"].includes(review.facultyType))
+                    .map(review => review.reviewName)
+                : [""];
+            const projectsInScope = new Set();
+            const studentsInScope = new Set();
+            const expected = new Map();
+            const submissionKey = (project, student, review, faculty) => JSON.stringify([project, student, review, faculty]);
+
+            for (const project of projects) {
+                for (const review of reviewNames) {
+                    const assigned = review ? panelForReview(project, review) : project.panel;
+                    if (String(assigned) !== panelId) continue;
+                    projectsInScope.add(String(project._id));
+                    for (const student of project.students) {
+                        const studentId = String(student);
+                        studentsInScope.add(studentId);
+                        for (const faculty of facultyIds) {
+                            expected.set(submissionKey(project._id, student, review, faculty), studentId);
+                        }
                     }
                 }
-                for (const mark of marks) {
-                    const review = resolveReview(schema.reviews, mark.reviewType);
-                    if (!review) continue;
-                    const key = `${mark.project}|${mark.student}|${review.reviewName}|${mark.faculty}`;
-                    if (expected.has(key)) submitted.add(key);
-                }
-                expectedMarks = expected.size; submittedMarksCount = submitted.size;
-            } else {
-                expectedMarks = studentIds.length * members.size;
-                submittedMarksCount = marks.length;
             }
-            results.push({ panelName: panel.panelName, members: [...members.values()].map(member => member.name || member.employeeId || 'Unknown').join(', '), totalProjects: projects.length, totalStudents: studentIds.length, marksSubmitted: submittedMarksCount, pending: Math.max(0, expectedMarks - submittedMarksCount), status: expectedMarks > 0 && submittedMarksCount >= expectedMarks ? 'Completed' : 'Pending' });
+
+            const marks = expected.size ? await Marks.find({
+                project: { $in: [...projectsInScope] },
+                student: { $in: [...studentsInScope] },
+                faculty: { $in: facultyIds },
+                facultyType: "panel",
+                isSubmitted: true,
+            }).select("project student reviewType faculty").lean() : [];
+            const submitted = new Set();
+            for (const mark of marks) {
+                const review = schema ? resolveReview(schema.reviews, mark.reviewType)?.reviewName : "";
+                const key = submissionKey(mark.project, mark.student, review, mark.faculty);
+                if (expected.has(key)) submitted.add(key);
+            }
+
+            const pendingStudents = new Set();
+            for (const [key, student] of expected) {
+                if (!submitted.has(key)) pendingStudents.add(student);
+            }
+            const pending = expected.size - submitted.size;
+            results.push({
+                panelName: panel.panelName,
+                members: roster.map(member => member.name || member.employeeId).join(", "),
+                panelMemberCount: facultyIds.length,
+                totalProjects: projectsInScope.size,
+                totalStudents: studentsInScope.size,
+                expectedSubmissions: expected.size,
+                marksSubmitted: submitted.size,
+                pending,
+                studentsWithPendingMarks: pendingStudents.size,
+                status: !expected.size ? "No assignments" : pending ? "Pending" : "Completed",
+            });
         }
         return results;
     }

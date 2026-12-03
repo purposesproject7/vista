@@ -122,7 +122,7 @@ const AdminReports = () => {
     {
       id: 'panel-marks-entry',
       name: 'Panel Marks Entry Status',
-      description: 'Report on panels and how many students they have entered marks for',
+      description: 'Compare students and mark submissions. Each assigned evaluator submits one entry per student and panel review.',
       icon: ClipboardDocumentCheckIcon,
       filters: ['school', 'programme', 'year', 'panelId'],
       color: 'green'
