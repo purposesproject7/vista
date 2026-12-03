@@ -147,9 +147,9 @@ test('duplicate review IDs and invalid review dates fail validation', () => {
   assert.ok(MarkingSchemaService.validateMarkingSchema({ ...ctx, reviews: [review, review] }).some(e => e.includes('duplicate')));
   assert.ok(MarkingSchemaService.validateMarkingSchema({ ...ctx, reviews: [{ ...review, deadline: { from: 'invalid', to: 'invalid' } }] }).some(e => e.includes('deadline')));
 });
-test('repeated registration numbers require years and self APIs use authenticated identity', async () => {
+test('repeated registration numbers require context and self APIs use authenticated identity', async () => {
   await Student.create({ ...ctx, academicYear: otherYear, regNo: student.regNo, name: 'Prior Student', emailId: 'prior@vitstudent.ac.in', password });
-  await assert.rejects(StudentService.getStudentByRegNo(student.regNo), /multiple academic years/);
+  await assert.rejects(StudentService.getStudentByRegNo(student.regNo), { name: 'AcademicContextError', statusCode: 409 });
   assert.equal((await StudentService.getStudentByRegNo(student.regNo, otherYear)).name, 'Prior Student');
   const res = await call('student', 'GET', '/student/project/' + student.regNo); assert.equal(res.status, 200, res.body.message); assert.equal(res.body.data.name, team.name);
 });
@@ -341,12 +341,13 @@ test('one regNo can hold records in other years and programmes as one person', a
 
 test('uploads add a record for a new context instead of moving the student', async () => {
   const { StudentService: Students } = await import('../services/studentService.js');
-  await MarkingSchema.create({ ...ctx, program: 'B.Tech CSE', reviews: [] });
+  const target = { ...ctx, program: 'IDP' };
+  await MarkingSchema.create({ ...target, reviews: [] });
   const row = { regNo: 'UPLOADED', name: 'Uploaded', emailId: 'uploaded@vitstudent.ac.in' };
   assert.equal((await Students.uploadStudents([row], ctx.academicYear, ctx.school, ctx.program, guide._id)).created, 1);
-  const again = await Students.uploadStudents([row], ctx.academicYear, ctx.school, 'B.Tech CSE', guide._id);
+  const again = await Students.uploadStudents([row], ctx.academicYear, ctx.school, target.program, guide._id);
   assert.equal(again.created, 1, JSON.stringify(again.details));
   const records = await Student.find({ regNo: 'UPLOADED' }).sort({ program: 1 });
-  assert.deepEqual(records.map(r => r.program), ['B.Tech', 'B.Tech CSE']);
-  assert.equal((await Students.uploadStudents([{ ...row, name: 'Renamed' }], ctx.academicYear, ctx.school, 'B.Tech CSE', guide._id)).updated, 1);
+  assert.deepEqual(records.map(r => r.program), [ctx.program, target.program]);
+  assert.equal((await Students.uploadStudents([{ ...row, name: 'Renamed' }], ctx.academicYear, ctx.school, target.program, guide._id)).updated, 1);
 });

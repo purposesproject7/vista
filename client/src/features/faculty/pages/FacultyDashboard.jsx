@@ -187,9 +187,9 @@ const FacultyDashboard = () => {
                         />
                     )}
 
-                    {/* NEW: My Guided Teams Section (Always visible for guides) */}
-                    {/* NEW: My Guided Teams Section (Always visible for guides) */}
-                    {filters.role === 'guide' && (
+                    </>}
+
+                    {!loading && filters.role === 'guide' && (
                         <section className="animate-slideUp mb-10">
                             <div className="flex items-center justify-between mb-6">
                                 <h2 className="text-xl font-bold text-slate-800 flex items-center gap-2">
@@ -246,18 +246,21 @@ const FacultyDashboard = () => {
                                                     <PencilSquareIcon className="w-4 h-4" />
                                                 </button>
                                             </div>
-                                            <p className="text-xs text-slate-500 line-clamp-2 mb-4 h-8">{project.description || 'No description available for this project.'}</p>
-
-                                            <div className="grid grid-cols-2 gap-2 mb-2">
-                                                <div className="bg-slate-50 p-2 rounded-lg border border-slate-50">
-                                                    <p className="text-[9px] uppercase font-bold text-slate-400 mb-0.5">Students</p>
-                                                    <p className="text-xs font-bold text-slate-700">{project.students?.length || 0} Members</p>
-                                                </div>
-                                                <div className="bg-slate-50 p-2 rounded-lg border border-slate-50">
-                                                    <p className="text-[9px] uppercase font-bold text-slate-400 mb-0.5">Batch</p>
-                                                    <p className="text-xs font-bold text-slate-700">{project.academicYear}</p>
-                                                </div>
+                                            <div className="mb-3 rounded-lg bg-slate-50 p-3">
+                                                <p className="mb-1 text-xs font-semibold text-slate-600">Students</p>
+                                                {project.students?.length ? (
+                                                    <ul aria-label="Team members" className="divide-y divide-slate-200">
+                                                        {project.students.map(student => (
+                                                            <li key={student._id} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1 text-xs">
+                                                                <span className="break-words font-medium text-slate-800">{student.name}</span>
+                                                                <span className="text-slate-600">{student.regNo}</span>
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+                                                ) : <p className="text-xs text-slate-600">No students assigned.</p>}
                                             </div>
+                                            {project.description && <p className="mb-3 line-clamp-2 text-xs text-slate-500">{project.description}</p>}
+                                            <p className="mb-2 text-xs text-slate-600">Batch <span className="font-semibold">{project.academicYear}</span></p>
 
                                             <TitleAbstractReviewSection
                                                 project={project}
@@ -277,6 +280,7 @@ const FacultyDashboard = () => {
                         </section>
                     )}
 
+                    {!loading && !error && <>
                     {/* Active Reviews (Always Open) */}
                     <section className="animate-slideUp">
                         {/* Held-out teams, when other reviews are open (else the empty message says it) */}
