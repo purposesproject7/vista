@@ -151,3 +151,25 @@ test("panel status separates 34 outstanding submissions from 17 students, with r
   assert.equal(empty.status, "No assignments");
   assert.equal(empty.expectedSubmissions, 0);
 });
+
+test("comprehensive marks shows configured review types for students with no submitted marks", async () => {
+  const rows = readExcelRows(await coordinatorReport("comprehensive-marks"));
+  const pending = rows.filter(row => row.regNo === students[0].regNo);
+  assert.deepEqual(pending.map(row => [row.reviewType, row.guideMarks, row.panelMarks]), [
+    ["review_1_4410", "Pending", "N/A"],
+    ["review_2_8420", "Pending", "Pending"],
+  ]);
+  const graded = rows.filter(row => row.regNo === students[17].regNo);
+  assert.equal(graded.find(row => row.reviewType === "review_1_4410").guideMarks, 0);
+  const replacement = graded.find(row => row.reviewType === "review_2_8420");
+  assert.equal(replacement.panelMarks, 16.5);
+  assert.equal(replacement.panelName, "Review Panel");
+  assert.equal(rows.find(row => row.regNo === students[19].regNo).projectTitle, "Not Assigned");
+
+  const params = new URLSearchParams({ ...otherContext, type: "comprehensive-marks" });
+  const other = await call("admin", "GET", `/admin/reports?${params}`);
+  assert.equal(other.status, 200, other.body.message);
+  const mixedMember = other.body.data.filter(row => row.regNo === students[18].regNo);
+  assert.deepEqual(mixedMember.map(row => row.reviewType), ["review_1_4410", "review_2_8420"]);
+  assert.equal(mixedMember[1].panelMarks, "Pending", "draft marks must not count as submissions");
+});
