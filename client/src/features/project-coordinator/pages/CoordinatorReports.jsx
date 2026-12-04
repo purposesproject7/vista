@@ -86,6 +86,14 @@ const CoordinatorReports = () => {
             isMaster: true
         },
         {
+            id: 'best-projects',
+            name: 'Best Projects',
+            description: 'Download the projects selected for department and review awards.',
+            icon: AcademicCapIcon,
+            filters: [],
+            color: 'indigo'
+        },
+        {
             id: 'student-marks-range',
             name: 'Students by Marks Range',
             description: 'Generate report of students with marks in customizable ranges',

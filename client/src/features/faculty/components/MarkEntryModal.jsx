@@ -1,3 +1,5 @@
+import ProjectReviewOptions from "./ProjectReviewOptions";
+import { hasProjectReviewOptions } from "../../../shared/utils/facultyReviewState";
 import React, { useEffect, useState, useMemo } from 'react';
 import api from '../../../services/api';
 import Modal from '../../../shared/components/Modal';
@@ -296,6 +298,11 @@ const MarkEntryModal = ({ isOpen, onClose, review, team, onSuccess }) => {
           {/* SCROLLABLE BODY */}
           <div className="flex-1 overflow-y-auto custom-scrollbar p-6">
             <div className="max-w-6xl mx-auto space-y-8 pb-20">
+
+              {hasProjectReviewOptions(review, team) && (
+                <ProjectReviewOptions key={`${team.id || team.team_id || team.project_id}-${review.id}`}
+                  review={review} team={{ ...team, id: team.id || team.team_id || team.project_id }} />
+              )}
 
               {/* RUBRIC CARDS */}
               {rubrics.map((rubric) => {

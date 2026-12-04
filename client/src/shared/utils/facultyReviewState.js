@@ -24,3 +24,7 @@ export function reviewAvailabilityMessage(reviews, filters, now = new Date(), { 
     : `You do not guide any team in ${context}.`;
   return `No pending active evaluations for your teams in ${context}.${completed ? ' Completed reviews are listed below.' : ''}`;
 }
+
+export function hasProjectReviewOptions(review, team) {
+  return Boolean(review?.bestProjectEnabled || (review?.showPreviousPanelMarks && team.role === "panel"));
+}

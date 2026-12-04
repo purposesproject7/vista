@@ -33,6 +33,8 @@ const ReviewEditor = ({ review, onSave, onCancel, availableComponents }) => {
       deadline: { from: "", to: "" },
       pptRequired: false,
       draftRequired: false,
+      showPreviousPanelMarks: false,
+      bestProjectEnabled: false,
       order: 1,
       isActive: true,
     };
@@ -255,7 +257,7 @@ const ReviewEditor = ({ review, onSave, onCancel, availableComponents }) => {
               <Select
                 value={formData.facultyType}
                 onChange={(val) =>
-                  setFormData({ ...formData, facultyType: val })
+                  setFormData({ ...formData, facultyType: val, showPreviousPanelMarks: val !== "guide" && formData.showPreviousPanelMarks })
                 }
                 options={facultyTypes}
               />
@@ -292,6 +294,27 @@ const ReviewEditor = ({ review, onSave, onCancel, availableComponents }) => {
               </span>
             </div>
           </div>
+
+          <fieldset className="space-y-3 rounded-lg border border-slate-200 p-4">
+            <legend className="px-1 text-sm font-semibold">Review options</legend>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(formData.showPreviousPanelMarks)}
+                disabled={formData.facultyType === "guide"}
+                onChange={event => setFormData({ ...formData, showPreviousPanelMarks: event.target.checked })}
+              />
+              Show previous panel marks
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={Boolean(formData.bestProjectEnabled)}
+                onChange={event => setFormData({ ...formData, bestProjectEnabled: event.target.checked })}
+              />
+              Enable Best Project for this review
+            </label>
+          </fieldset>
 
           {/* Dates */}
           <div className="p-4 bg-gray-50 rounded-lg">

@@ -86,6 +86,19 @@ const titleAbstractHistorySchema = new mongoose.Schema(
   { _id: true }
 );
 
+const continuationSchema = new mongoose.Schema({
+  fromProject: { type: mongoose.Schema.Types.ObjectId, ref: "Project", required: true },
+  previousGuide: { type: mongoose.Schema.Types.ObjectId, ref: "Faculty", required: true },
+  previousPanel: { type: mongoose.Schema.Types.ObjectId, ref: "Panel", default: null },
+  previousReviewPanels: [reviewPanelAssignmentSchema],
+  students: [{
+    _id: false,
+    previousStudent: { type: mongoose.Schema.Types.ObjectId, ref: "Student", required: true },
+    student: { type: mongoose.Schema.Types.ObjectId, ref: "Student", required: true },
+  }],
+  continuedBy: { type: mongoose.Schema.Types.ObjectId, ref: "Faculty", required: true },
+}, { _id: false });
+
 const projectSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, maxlength: 200, trim: true },
@@ -151,6 +164,8 @@ const projectSchema = new mongoose.Schema(
 
     history: [projectHistorySchema],
 
+    continuation: { type: continuationSchema, immutable: true, default: undefined },
+
     previousProjectId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Project",
@@ -201,6 +216,10 @@ projectSchema.index({ guideFaculty: 1, academicYear: 1 });
 projectSchema.index({ panel: 1, academicYear: 1 });
 projectSchema.index({ "reviewPanels.panel": 1 });
 projectSchema.index({ status: 1 });
+projectSchema.index({ "continuation.fromProject": 1 }, {
+  unique: true,
+  partialFilterExpression: { "continuation.fromProject": { $type: "objectId" } },
+});
 projectSchema.index({ specialization: 1, school: 1, program: 1 });
 
 projectSchema.plugin(academicContextPlugin);

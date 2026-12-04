@@ -162,6 +162,7 @@ export class MarkingSchemaService {
       reviews,
       requiresContribution,
       contributionTypes,
+      allowProjectContinuation,
     } = data;
 
     if (!Array.isArray(reviews)) throw new Error("Reviews must be an array.");
@@ -224,6 +225,8 @@ export class MarkingSchemaService {
       deadline: review.deadline || null,
       pptRequired: review.pptRequired || false,
       draftRequired: review.draftRequired || false,
+      showPreviousPanelMarks: review.showPreviousPanelMarks ?? false,
+      bestProjectEnabled: review.bestProjectEnabled ?? false,
       order: review.order !== undefined ? review.order : index,
       isActive: review.isActive !== undefined ? review.isActive : true,
     }));
@@ -233,6 +236,7 @@ export class MarkingSchemaService {
       program,
       academicYear,
       reviews: cleanedReviews,
+      ...(allowProjectContinuation !== undefined && { allowProjectContinuation }),
       ...(requiresContribution !== undefined ? { requiresContribution } : {}),
       ...(contributionTypes !== undefined ? { contributionTypes } : {}),
     };

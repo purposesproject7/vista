@@ -1,3 +1,5 @@
+import BestProject from "../models/bestProjectSchema.js";
+import ReviewBestProject from "../models/reviewBestProjectSchema.js";
 import MarkingSchema from "../models/markingSchema.js";
 import { panelForReview } from "../utils/facultyHelpers.js";
 import { resolveReview, reviewNamesMatch } from "../utils/reviewIdentity.js";
@@ -23,6 +25,8 @@ export class ReportService {
         filters = await this._resolveProgramFilter(filters);
 
         switch (type) {
+            case "best-projects":
+                return this.generateBestProjectsReport(filters);
             case "master-report":
                 return this.generateMasterReport(filters);
             case "student-marks-range":
@@ -50,6 +54,42 @@ export class ReportService {
             default:
                 throw new Error("Invalid report type");
         }
+    }
+
+    static async generateBestProjectsReport(filters) {
+        const context = this._buildMatchQuery(filters);
+        const [departmentAwards, reviewAwards] = await Promise.all([
+            BestProject.find({ enabled: true, project: { $ne: null } }).select("project createdAt updatedAt").lean(),
+            ReviewBestProject.find(context).populate("selectedBy", "name").lean(),
+        ]);
+        const nominations = [...departmentAwards, ...reviewAwards];
+        const projects = await Project.find({
+            ...context, _id: { $in: nominations.map(award => award.project) },
+            status: { $in: ["active", "completed"] },
+        }).select("name school program academicYear guideFaculty students")
+            .populate("guideFaculty", "name").populate("students", "name regNo").lean();
+        const schemas = await MarkingSchema.find({ _id: { $in: reviewAwards.map(award => award.rubric) } })
+            .select("reviews.reviewName reviews.displayName").lean();
+        const byProject = new Map(projects.map(project => [String(project._id), project]));
+        const byRubric = new Map(schemas.map(schema => [String(schema._id), schema.reviews]));
+
+        return nominations.flatMap(award => {
+            const project = byProject.get(String(award.project));
+            if (!project) return [];
+            const review = byRubric.get(String(award.rubric))?.find(row => row.reviewName === award.reviewType);
+            return [{
+                School: project.school,
+                Programme: project.program,
+                "Academic Year": project.academicYear,
+                Award: award.reviewType ? "Review Best Project" : "Department Best Project",
+                Review: review?.displayName || award.reviewType || "",
+                Project: project.name,
+                Guide: project.guideFaculty?.name || "",
+                Students: project.students.map(student => `${student.name} (${student.regNo})`).join(", "),
+                "Selected By": award.selectedBy?.name || "",
+                "Selected On": (award.reviewType ? award.createdAt : award.updatedAt)?.toISOString() || "",
+            }];
+        }).sort((left, right) => left.Programme.localeCompare(right.Programme) || left.Project.localeCompare(right.Project));
     }
 
     /**

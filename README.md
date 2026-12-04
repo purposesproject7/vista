@@ -96,6 +96,14 @@ VISTA uses [Nodemailer](https://nodemailer.com/smtp) for both automatic review r
 
 You can run the scheduler on your VISTA server and send through your institution's SMTP relay, a self-hosted relay such as Postfix, Gmail, or a hosted SMTP provider. A paid service is optional. For a relay on the same VM, set `SMTP_HOST=127.0.0.1`, the relay's port and `EMAIL_FROM`. Leave `EMAIL_USER` and `EMAIL_PASS` empty if the relay accepts mail from the VISTA server without authentication. For a hosted or institutional relay, use the host, port, TLS and credentials specified by that relay. On the systemd deployment, put these values in `/etc/vista/deploy.conf` so the provisioning scripts retain them. Restart the VISTA service after applying the configuration.
 
+## Multi-year project reviews
+
+In **Rubrics**, select the school, programme and academic year. The first year uses the regular project creation and panel assignment flow. In each later year, enrol the returning students in their home programmes, create the new panel, and turn on **Allow project continuation**. Under **Continue a project**, select the earlier project and the new panel. The existing guide is kept by default, and you can select a replacement. The same screen lists the projects carried into the selected year. Continuation can be enabled for years that have zero reviews.
+
+Configure as many reviews as the year needs. For a panel or combined review, turn on **Show previous panel marks** to let the assigned panel read submitted scores from linked years in **Enter Marks** and **Review Details**. Those scores do not contribute to the current review's total. Turn on **Enable Best Project for this review** to let its assigned evaluators select one winner for that review. **Reports → Best Projects** exports both review awards and department awards to Excel.
+
+Each continuation stores IDs for the earlier project, student enrolments, guide and panel assignments. Historical scores are read from the original marks records. New panel marks retain the panel ID at submission. Older scores use the panel assignment recorded at continuation when available. Linked projects are protected from team merges that would break their history.
+
 ## Tests
 
 Feature tests start the real server and drive the API as admins, faculty and

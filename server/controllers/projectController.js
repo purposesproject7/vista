@@ -6,6 +6,7 @@ import Panel from "../models/panelSchema.js";
 import MarkingSchema from "../models/markingSchema.js";
 import Request from "../models/requestSchema.js";
 import { ProjectService } from "../services/projectService.js";
+import { canAdminSchool } from "../utils/facultyHelpers.js";
 import { TitleAbstractService } from "../services/titleAbstractService.js";
 import { logger } from "../utils/logger.js";
 
@@ -216,6 +217,15 @@ export async function createProjectsBulk(req, res) {
 export async function updateProjectDetails(req, res) {
   try {
     const { projectId, projectUpdates, studentUpdates } = req.body;
+    const project = await Project.findById(req.params.id).select("school guideFaculty").lean();
+    if (!project || String(project._id) !== String(projectId)) {
+      return res.status(404).json({ success: false, message: "Project not found." });
+    }
+    const canEdit = req.user.role === "admin"
+      ? canAdminSchool(req.user, project.school)
+      : String(project.guideFaculty) === String(req.user._id) &&
+        !studentUpdates?.length && Object.keys(projectUpdates || {}).every(key => key === "name");
+    if (!canEdit) return res.status(403).json({ success: false, message: "You cannot change these project details." });
 
     const result = await ProjectService.updateProjectDetails(
       projectId,

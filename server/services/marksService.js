@@ -28,7 +28,7 @@ export class MarksService {
     } = data;
 
     // Determine faculty type
-    const { facultyType, project: projectDoc, review, reviewType } = await getFacultyTypeForProject(
+    const { facultyType, project: projectDoc, review, reviewType, assignedPanel } = await getFacultyTypeForProject(
       facultyId,
       project,
       requestedReviewType,
@@ -91,11 +91,14 @@ export class MarksService {
       throw new Error("Student profile incomplete: Academic Year missing.");
     }
 
+    const panel = facultyType === "panel" ? assignedPanel?._id : undefined;
+
     // Create or update marks
     let marks;
     if (existingMarks) {
       marks = existingMarks;
       marks.faculty = facultyId;
+      marks.panel = panel;
       marks.school = school;
       marks.program = program;
       marks.academicYear = studentDoc.academicYear;
@@ -112,6 +115,7 @@ export class MarksService {
         reviewType,
         faculty: facultyId,
         facultyType,
+        panel,
         academicYear: studentDoc.academicYear,
         school,
         program,

@@ -1,3 +1,5 @@
+import ProjectReviewOptions from "./ProjectReviewOptions";
+import { hasProjectReviewOptions } from "../../../shared/utils/facultyReviewState";
 import React, { useState } from 'react';
 import Modal from '../../../shared/components/Modal';
 import Button from '../../../shared/components/Button';
@@ -9,6 +11,7 @@ import { findPPTApproval } from '../../../shared/utils/reviewHelpers';
 
 const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
   const [requestTeam, setRequestTeam] = useState(null);
+  const [detailsTeam, setDetailsTeam] = useState(null);
   const [toast, setToast] = useState(null);
 
   const formatReviewDateTime = (value) => {
@@ -33,8 +36,8 @@ const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
   return (
     <>
       <Modal
-        isOpen={isOpen}
-        onClose={onClose}
+        isOpen={isOpen && !detailsTeam}
+        onClose={() => { setDetailsTeam(null); onClose(); }}
         size="lg"
         title={review.name}
       >
@@ -188,37 +191,50 @@ const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
                     </div>
                   </div>
 
-                  <Button
-                    size="sm"
-                    variant={
-                      isPending ? 'secondary' :
-                        isBlockedByPPT ? 'secondary' :
-                          effectivelyLocked ? 'secondary' :
-                            (team.marksEntered ? 'secondary' : 'primary')
-                    }
-                    className={
-                      isPending ? 'text-yellow-700 border-yellow-200 bg-yellow-50 opacity-100 cursor-not-allowed' :
-                        isBlockedByPPT ? 'text-orange-700 border-orange-200 bg-orange-50 opacity-100 cursor-not-allowed' :
-                          effectivelyLocked ? 'text-orange-600 border-orange-200 hover:bg-orange-50' : ''
-                    }
-                    disabled={isPending || isBlockedByPPT}
-                    title={isBlockedByPPT ? 'Guide must approve PPT first' : ''}
-                    onClick={() => {
-                      if (!isPending && !isBlockedByPPT) {
-                        effectivelyLocked ? setRequestTeam(team) : onEnterMarks(team);
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    <Button
+                      size="sm"
+                      variant={
+                        isPending ? 'secondary' :
+                          isBlockedByPPT ? 'secondary' :
+                            effectivelyLocked ? 'secondary' :
+                              (team.marksEntered ? 'secondary' : 'primary')
                       }
-                    }}
-                  >
-                    {isPending ? 'Request Pending' :
-                      isBlockedByPPT ? 'PPT Pending' :
-                        (effectivelyLocked ? 'Request Edit' : (team.marksEntered ? 'Edit Marks' : 'Enter Marks'))}
-                  </Button>
+                      className={
+                        isPending ? 'text-yellow-700 border-yellow-200 bg-yellow-50 opacity-100 cursor-not-allowed' :
+                          isBlockedByPPT ? 'text-orange-700 border-orange-200 bg-orange-50 opacity-100 cursor-not-allowed' :
+                            effectivelyLocked ? 'text-orange-600 border-orange-200 hover:bg-orange-50' : ''
+                      }
+                      disabled={isPending || isBlockedByPPT}
+                      title={isBlockedByPPT ? 'Guide must approve PPT first' : ''}
+                      onClick={() => {
+                        if (!isPending && !isBlockedByPPT) {
+                          effectivelyLocked ? setRequestTeam(team) : onEnterMarks(team);
+                        }
+                      }}
+                    >
+                      {isPending ? 'Request Pending' :
+                        isBlockedByPPT ? 'PPT Pending' :
+                          (effectivelyLocked ? 'Request Edit' : (team.marksEntered ? 'Edit Marks' : 'Enter Marks'))}
+                    </Button>
+                    {hasProjectReviewOptions(review, team) && (
+                      <Button size="sm" variant="secondary" onClick={() => setDetailsTeam(team)}>
+                        Review Details
+                      </Button>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
         </div >
       </Modal >
+
+      {detailsTeam && (
+        <Modal isOpen onClose={() => setDetailsTeam(null)} size="lg" title={detailsTeam.name}>
+          <ProjectReviewOptions key={detailsTeam.id} review={review} team={detailsTeam} />
+        </Modal>
+      )}
 
       {requestTeam && (
         <RequestEditModal
