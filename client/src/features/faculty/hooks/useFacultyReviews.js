@@ -274,6 +274,8 @@ export const useFacultyReviews = (facultyId, filters = {}) => {
                         type: filters.role && filters.role !== 'All Roles' ? filters.role.toLowerCase() : (reviewSchema.facultyType === 'both' ? 'both' : reviewSchema.facultyType),
                         facultyType: reviewSchema.facultyType,
                         pptRequired: reviewSchema.pptRequired || false,
+                        showPreviousPanelMarks: reviewSchema.showPreviousPanelMarks || false,
+                        bestProjectEnabled: reviewSchema.bestProjectEnabled || false,
                         rubrics: rubrics,
                         teams: relevantTeams
                     };

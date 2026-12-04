@@ -6,11 +6,25 @@ import Student from "../models/studentSchema.js";
 import Faculty from "../models/facultySchema.js";
 import Panel from "../models/panelSchema.js";
 import ProgramConfig from "../models/programConfigSchema.js";
+import ReviewBestProject from "../models/reviewBestProjectSchema.js";
 import { applyBestProjectSelections } from "./bestProjectService.js";
 import { logger } from "../utils/logger.js";
 import { readMasterContext, canonicalContext, contextValue } from "../utils/academicContext.js";
 
 export class ProjectService {
+  static async assertProjectsCanMerge(projects) {
+    const ids = projects.map(project => project._id);
+    if (!ids.length) return;
+    const [continued, awarded] = await Promise.all([
+      Project.exists({ "continuation.fromProject": { $in: ids } }),
+      ReviewBestProject.exists({ project: { $in: ids } }),
+    ]);
+    if (continued || projects.some(project => project.continuation)) {
+      throw new Error("Projects linked across academic years cannot be merged because the original projects are used to reconstruct review history.");
+    }
+    if (awarded) throw new Error("Clear the review's Best Project selection before merging its winning project.");
+  }
+
   /**
    * Get projects with filters
    */
@@ -926,6 +940,10 @@ export class ProjectService {
       throw new Error("Project not found.");
     }
 
+    if (Object.keys(projectUpdates || {}).some(key => key === "continuation" || key.startsWith("continuation."))) {
+      throw new Error("Project continuation history can only be set when continuing a project.");
+    }
+
     // ---------- Extract special update fields ----------
     const addStudents = projectUpdates?.addStudents || [];
     const removeStudents = projectUpdates?.removeStudents || [];
@@ -1443,6 +1461,8 @@ export class ProjectService {
         }
       }
     }
+
+    await this.assertProjectsCanMerge(sourceProjects);
 
     // 5. Create the new Merged Project
     // Use unique student IDs (input might have duplicates if UI bug, but Set handles it)

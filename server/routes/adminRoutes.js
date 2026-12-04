@@ -1,4 +1,5 @@
 import express from "express";
+import { getProjectContinuationOptions, createProjectContinuation, updateProjectContinuationSetting } from "../controllers/projectContinuationController.js";
 import { getMarksStatus, sendMarksAlert } from "../controllers/marksStatusController.js";
 import { getBestProject, saveBestProject, markProjectBest } from "../controllers/bestProjectController.js";
 import * as adminController from "../controllers/adminController.js";
@@ -114,9 +115,13 @@ router.get(
 
 router.post(
   "/marking-schema",
-  validateRequired(["academicYear", "school", "program", "reviews"]),
+  validateRequired(["academicYear", "school", "program"]),
   adminController.createOrUpdateMarkingSchema
 );
+
+router.put("/project-continuations/settings", updateProjectContinuationSetting);
+router.get("/project-continuations", getProjectContinuationOptions);
+router.post("/project-continuations", createProjectContinuation);
 
 router.put("/marking-schema/:id", adminController.updateMarkingSchema);
 

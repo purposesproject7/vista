@@ -1315,6 +1315,19 @@ export async function reassignGuide(req, res) {
 
     const oldGuideFacultyId = project.guideFaculty;
 
+    // A continued project must keep its ID so the other years can resolve its marks.
+    if (project.continuation || await Project.exists({ "continuation.fromProject": project._id })) {
+      project.guideFaculty = newGuide._id;
+      project.history.push({
+        action: "guide_reassigned", previousGuideFaculty: oldGuideFacultyId, newGuideFaculty: newGuide._id,
+        reason, performedBy: req.user._id,
+      });
+      await project.save();
+      return res.json({ success: true, message: "Guide reassigned successfully.", data: {
+        oldProjectId: project._id, newProjectId: project._id, newGuideName: newGuide.name,
+      } });
+    }
+
     // Mark current project as inactive
     project.status = "inactive";
     project.history = project.history || [];
@@ -2012,7 +2025,7 @@ export async function autoAssignPanels(req, res) {
 export async function reassignPanel(req, res) {
   try {
     const { projectId, panelId, memberEmployeeIds, reason, scope, reviewType, ignoreSpecialization } = req.body;
-    const context = getCoordinatorContext(req);
+    const { academicYear, school, program } = req.coordinator;
 
     if (!projectId) {
       return res
@@ -2025,6 +2038,11 @@ export async function reassignPanel(req, res) {
         .json({ success: false, message: "Reason is required." });
     }
 
+    const project = await Project.findById(projectId).select("school program academicYear").lean();
+    if (!project || !verifyContext(project, req.coordinator)) {
+      return res.status(403).json({ success: false, message: "Project not in your programme and academic year." });
+    }
+
     let targetPanelId = panelId;
 
     // Case 1: Create Temp Panel (Change Faculty)
@@ -2033,9 +2051,9 @@ export async function reassignPanel(req, res) {
       const newPanel = await PanelService.createPanel(
         {
           memberEmployeeIds,
-          academicYear: context.academicYear,
-          school: context.school,
-          program: context.program,
+          academicYear,
+          school,
+          program,
           venue: "TBD (Reassignment)",
           specializations: [], // Temp panel, skip strict specialization
           type: "temporary",
@@ -2120,6 +2138,7 @@ export async function mergeTeams(req, res) {
       });
     }
 
+    await ProjectService.assertProjectsCanMerge([project1, project2]);
     // Check team size limits
     const config = await ProgramConfig.findOne(getCoordinatorContext(req));
     const mergedSize = project1.students.length + project2.students.length;
@@ -2278,7 +2297,8 @@ export async function splitTeam(req, res) {
 
 export async function getMarkingSchema(req, res) {
   try {
-    const context = getCoordinatorContext(req);
+    const { school, program, academicYear } = req.coordinator;
+    const context = { school, program, academicYear };
     const schema = await MarkingSchema.findOne(context).lean();
 
     if (!schema) {
@@ -2309,7 +2329,8 @@ export async function saveMarkingSchema(req, res) {
       });
     }
 
-    const context = getCoordinatorContext(req);
+    const { school, program, academicYear } = req.coordinator;
+    const context = { school, program, academicYear };
     const { reviews } = req.body;
 
     const schema = await MarkingSchemaService.createOrUpdateMarkingSchema({ ...req.body, ...context, reviews }, req.user._id);
@@ -2389,7 +2410,8 @@ export async function updateMarkingSchemaDeadlines(req, res) {
 
 export async function getComponentLibrary(req, res) {
   try {
-    const context = getCoordinatorContext(req);
+    const { school, program, academicYear } = req.coordinator;
+    const context = { school, program, academicYear };
     const library = await ComponentLibrary.findOne(context).lean();
 
     if (!library) {

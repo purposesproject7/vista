@@ -188,7 +188,12 @@ export async function updateMarkingSchema(req, res) {
       });
     }
 
-    Object.assign(schema, req.body);
+    if (!canAdminSchool(req.user, schema.school)) {
+      return res.status(403).json({ success: false, message: "This rubric is outside your school." });
+    }
+    const { school: _school, program: _program, academicYear: _year, ...updates } = req.body;
+    if (Array.isArray(updates.reviews)) await MarkingSchemaService.assertReviewIdentitiesPreserved(schema, updates.reviews);
+    Object.assign(schema, updates);
     await schema.save();
 
     logger.info("marking_schema_updated", {
@@ -1644,6 +1649,12 @@ export async function updateProject(req, res) {
         success: false,
         message: "Project ID is required",
       });
+    }
+
+    const record = await Project.findById(id).select("school").lean();
+    if (!record) return res.status(404).json({ success: false, message: "Project not found." });
+    if (!canAdminSchool(req.user, record.school)) {
+      return res.status(403).json({ success: false, message: "This project is outside your school." });
     }
 
     const project = await ProjectService.updateProjectDetails(
