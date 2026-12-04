@@ -91,7 +91,7 @@ export default function ProjectContinuationPage({ coordinator = false }) {
       <Navbar />
       {coordinator ? <CoordinatorTabs /> : <AdminTabs />}
       <main className="mx-auto max-w-7xl space-y-4 px-4 py-6">
-        <h1 className="text-2xl font-bold text-slate-900">Project Continuation</h1>
+        <h1 className="text-2xl font-bold text-slate-900">Multi Year Project</h1>
         {coordinator ? <CoordinatorContinuation /> : <AdminContinuation />}
       </main>
     </div>

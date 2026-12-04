@@ -98,7 +98,7 @@ You can run the scheduler on your VISTA server and send through your institution
 
 ## Multi-year project reviews
 
-In **Project Continuation**, select the school, programme and target academic year. The first year uses the regular project creation and panel assignment flow. In each later year, enrol the returning students in their home programmes, create the new panels, and turn on **Allow projects to continue into this year**. Use **Continue one project** to select an earlier project, its target-year panel and an optional replacement guide. The tab lists the projects carried into the selected year. Continuation can be enabled for years that have zero reviews.
+In **Multi Year Project**, select the school, programme and target academic year. The first year uses the regular project creation and panel assignment flow. In each later year, enrol the returning students in their home programmes, create the new panels, and turn on **Allow projects to continue into this year**. Use **Continue one project** to select an earlier project, its target-year panel and an optional replacement guide. The tab lists the projects carried into the selected year. Continuation can be enabled for years that have zero reviews.
 
 For multiple projects, download the Excel template. Copy the required projects from **Earlier Projects** into **Assignments**, fill in each panel name or ID, and leave **Guide Employee ID** empty to keep the existing guide. You can also upload your own Excel table with project IDs or names and the assigned panels. Include the source academic year for repeated project names. Preview the file, then confirm the ready rows. Failed rows retain their original Excel row numbers so they can be corrected and resubmitted.
 

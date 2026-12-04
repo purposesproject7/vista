@@ -68,7 +68,7 @@ const AdminTabs = () => {
     },
     {
       id: "project-continuation",
-      label: "Project Continuation",
+      label: "Multi Year Project",
       path: "/admin/project-continuation",
       icon: ArrowPathIcon,
       description: "Continue projects and assign panels for a later year",

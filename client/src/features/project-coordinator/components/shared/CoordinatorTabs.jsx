@@ -318,7 +318,7 @@ const CoordinatorTabs = () => {
     },
     {
       id: "project-continuation",
-      label: "Project Continuation",
+      label: "Multi Year Project",
       path: "/coordinator/project-continuation",
       icon: ArrowPathIcon,
       blocked: false,
