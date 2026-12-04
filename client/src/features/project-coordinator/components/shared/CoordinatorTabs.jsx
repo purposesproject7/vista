@@ -187,6 +187,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import {
   UserGroupIcon,
   AcademicCapIcon,
+  ArrowPathIcon,
   DocumentTextIcon,
   UsersIcon,
   ClipboardDocumentListIcon,
@@ -314,6 +315,13 @@ const CoordinatorTabs = () => {
       path: "/coordinator/panels",
       icon: UsersIcon,
       blocked: !accessRights.panelAccess,
+    },
+    {
+      id: "project-continuation",
+      label: "Project Continuation",
+      path: "/coordinator/project-continuation",
+      icon: ArrowPathIcon,
+      blocked: false,
     },
     {
       id: "requests",

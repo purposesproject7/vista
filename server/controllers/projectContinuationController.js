@@ -1,4 +1,4 @@
-import { continuationOptions, continueProject, saveContinuationSetting } from "../services/projectContinuationService.js";
+import { continuationOptions, continueProject, importProjectContinuations, saveContinuationSetting } from "../services/projectContinuationService.js";
 
 const context = (req, input) => {
   if (!req.coordinator) return input;
@@ -16,9 +16,15 @@ export async function createProjectContinuation(req, res) {
   res.status(201).json({ success: true, data });
 }
 
+export async function importContinuationWorkbook(req, res) {
+  const input = context(req, req.body || {});
+  const data = await importProjectContinuations(input, req.user._id, input.preview !== false);
+  res.json({ success: true, data });
+}
+
 export async function updateProjectContinuationSetting(req, res) {
   if (req.coordinator && !req.coordinator.isPrimary) {
-    return res.status(403).json({ success: false, message: "Only the primary coordinator can change rubric settings." });
+    return res.status(403).json({ success: false, message: "Only the primary coordinator can enable or disable project continuation." });
   }
   const data = await saveContinuationSetting(context(req, req.body || {}));
   res.json({ success: true, data });

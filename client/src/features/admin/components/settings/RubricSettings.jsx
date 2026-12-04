@@ -13,7 +13,6 @@ import {
 } from "@heroicons/react/24/outline";
 import RubricEditor from "./RubricEditor";
 import ReviewEditor from "./ReviewEditor";
-import ProjectContinuationSettings from "./ProjectContinuationSettings";
 import { useToast } from "../../../../shared/hooks/useToast";
 import {
   getComponentLibrary,
@@ -340,15 +339,6 @@ const RubricSettings = ({
         {/* MARKING SCHEMA VIEW */}
         {activeView === "schema" && (
           <div>
-            {selectedContext.academicYear && selectedContext.school && selectedContext.program && (
-              <ProjectContinuationSettings
-                key={JSON.stringify(selectedContext)}
-                context={selectedContext}
-                enabled={Boolean(markingSchema?.allowProjectContinuation)}
-                loading={loading}
-                onSettingsSaved={setMarkingSchema}
-              />
-            )}
             <div className="flex justify-between items-center mb-4">
               <div>
                 <h3 className="text-lg font-semibold text-gray-900">

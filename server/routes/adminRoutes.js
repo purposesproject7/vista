@@ -1,5 +1,5 @@
 import express from "express";
-import { getProjectContinuationOptions, createProjectContinuation, updateProjectContinuationSetting } from "../controllers/projectContinuationController.js";
+import { getProjectContinuationOptions, createProjectContinuation, importContinuationWorkbook, updateProjectContinuationSetting } from "../controllers/projectContinuationController.js";
 import { getMarksStatus, sendMarksAlert } from "../controllers/marksStatusController.js";
 import { getBestProject, saveBestProject, markProjectBest } from "../controllers/bestProjectController.js";
 import * as adminController from "../controllers/adminController.js";
@@ -122,6 +122,7 @@ router.post(
 router.put("/project-continuations/settings", updateProjectContinuationSetting);
 router.get("/project-continuations", getProjectContinuationOptions);
 router.post("/project-continuations", createProjectContinuation);
+router.post("/project-continuations/import", importContinuationWorkbook);
 
 router.put("/marking-schema/:id", adminController.updateMarkingSchema);
 
