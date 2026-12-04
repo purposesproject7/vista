@@ -46,6 +46,8 @@ const reviewSchema = new mongoose.Schema(
 
     pptRequired: { type: Boolean, default: false },
     draftRequired: { type: Boolean, default: false },
+    showPreviousPanelMarks: { type: Boolean, default: false },
+    bestProjectEnabled: { type: Boolean, default: false },
 
     order: { type: Number, required: true },
 
@@ -61,6 +63,7 @@ const markingSchemaModel = new mongoose.Schema(
     academicYear: { type: String, required: true },
 
     reviews: [reviewSchema],
+    allowProjectContinuation: { type: Boolean, default: false },
 
     requiresContribution: { type: Boolean, default: false },
     contributionTypes: {
@@ -89,6 +92,9 @@ markingSchemaModel.pre("validate", async function() {
   const seen = new Set();
   for (const review of this.reviews) {
     const id = String(review.reviewName).trim().toLowerCase();
+    if (review.showPreviousPanelMarks && review.facultyType === "guide") {
+      throw new Error("Previous panel marks require a review evaluated by a panel.");
+    }
     if (seen.has(id)) throw new Error('Duplicate review identifier.');
     seen.add(id);
     if (review.deadline?.from && review.deadline?.to && review.deadline.from >= review.deadline.to) throw new Error("Review window start must be before its end.");

@@ -4,10 +4,12 @@ import { useNavigate, useLocation } from "react-router-dom";
 import {
   UserGroupIcon,
   AcademicCapIcon,
+  ArrowPathIcon,
   DocumentTextIcon,
   ChartBarIcon,
   Cog6ToothIcon,
   ClipboardDocumentListIcon,
+  ClipboardDocumentCheckIcon,
   MegaphoneIcon,
   UsersIcon,
   ShieldCheckIcon,
@@ -65,11 +67,25 @@ const AdminTabs = () => {
       description: "Manage evaluation panels",
     },
     {
+      id: "project-continuation",
+      label: "Multi Year Project",
+      path: "/admin/project-continuation",
+      icon: ArrowPathIcon,
+      description: "Continue projects and assign panels for a later year",
+    },
+    {
       id: "reports",
       label: "Reports",
       path: "/admin/reports",
       icon: ChartBarIcon,
       description: "Generate reports",
+    },
+    {
+      id: "marks-status",
+      label: "Marks Status",
+      path: "/admin/marks-status",
+      icon: ClipboardDocumentCheckIcon,
+      description: "Check faculty submissions and send alerts",
     },
     {
       id: "requests",

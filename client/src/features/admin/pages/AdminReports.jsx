@@ -1,5 +1,5 @@
 // src/features/admin/pages/AdminReports.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import Navbar from '../../../shared/components/Navbar';
 import AdminTabs from '../components/shared/AdminTabs';
 import Card from '../../../shared/components/Card';
@@ -15,15 +15,16 @@ import {
   ClockIcon,
   PresentationChartBarIcon
 } from '@heroicons/react/24/outline';
-import { processTimeSheetData } from '../utils/reportHelpers';
 import { YEARS } from '../../../shared/constants/config';
 import { useToast } from '../../../shared/hooks/useToast';
 import * as XLSX from 'xlsx';
+import { buildReportWorkbook, downloadReportArchive } from '../../../shared/utils/reportExport';
 import * as adminApi from '../services/adminApi';
 import { useAdminContext } from '../context/AdminContext';
 
 const AdminReports = () => {
   const [selectedReport, setSelectedReport] = useState(null);
+  const [zipProgress, setZipProgress] = useState(null);
   const { academicContext, updateAcademicContext } = useAdminContext();
   const { showToast } = useToast();
 
@@ -46,16 +47,6 @@ const AdminReports = () => {
   const [facultyList, setFacultyList] = useState([]);
   const [panelList, setPanelList] = useState([]);
   const [loadingConfig, setLoadingConfig] = useState(true);
-
-  // Sync filters with academicContext when context changes (optional, or just on mount)
-  // Decided: Sync one-way on mount is handled by useState initializer.
-  // Two-way sync: if user changes filter here, should it update global context?
-  // "Throughout the admin page... persistent" implies yes.
-  useEffect(() => {
-    // If context has values and filters are empty, update filters?
-    // Or just let the user change them.
-    // If the user changes them here, we should update the context so it persists to other pages.
-  }, []);
 
   // Fetch configuration data on mount
   React.useEffect(() => {
@@ -91,7 +82,7 @@ const AdminReports = () => {
     };
 
     fetchConfig();
-  }, []);
+  }, [showToast]);
 
   React.useEffect(() => {
     if (!filters.school || !filters.programme) return;
@@ -114,11 +105,19 @@ const AdminReports = () => {
     {
       id: 'master-report',
       name: 'Master Report (All Data)',
-      description: 'Export complete database - all students, faculty, projects, and marks (TO BE COMPLETED)',
+      description: 'Export complete database - all students, faculty, projects, and marks',
       icon: TableCellsIcon,
       filters: [],
       color: 'indigo',
       isMaster: true
+    },
+    {
+        id: 'best-projects',
+        name: 'Best Projects',
+        description: 'Download the projects selected for department and review awards.',
+        icon: AcademicCapIcon,
+        filters: ['school', 'programme', 'year'],
+        color: 'indigo'
     },
     {
       id: 'student-marks-range',
@@ -131,7 +130,7 @@ const AdminReports = () => {
     {
       id: 'panel-marks-entry',
       name: 'Panel Marks Entry Status',
-      description: 'Report on panels and how many students they have entered marks for',
+      description: 'Expected project evaluations count each panel member per assigned project and review. Expected mark submissions count each panel member per student and review.',
       icon: ClipboardDocumentCheckIcon,
       filters: ['school', 'programme', 'year', 'panelId'],
       color: 'green'
@@ -292,38 +291,7 @@ const AdminReports = () => {
         return;
       }
 
-      // Handle Excel Generation
-      const wb = XLSX.utils.book_new();
-
-      const appendSheet = (sheetName, data) => {
-        let worksheet;
-        if (Array.isArray(data)) {
-          worksheet = data.length
-            ? XLSX.utils.json_to_sheet(data)
-            : XLSX.utils.aoa_to_sheet([['No records found']]);
-        } else if (data && typeof data === 'object' && Object.keys(data).length > 0) {
-          worksheet = XLSX.utils.json_to_sheet([data]);
-        } else {
-          worksheet = XLSX.utils.aoa_to_sheet([['No records found']]);
-        }
-        XLSX.utils.book_append_sheet(wb, worksheet, sheetName);
-      };
-
-      if (report.isMaster) {
-        appendSheet('Students', reportData.students);
-        appendSheet('Faculty', reportData.faculty);
-        appendSheet('Projects', reportData.projects);
-        appendSheet('Marks', reportData.marks);
-        appendSheet('Panels', reportData.panels);
-      } else if (selectedReport === 'faculty-time-sheet') {
-        processTimeSheetData(reportData, wb, XLSX.utils);
-      } else {
-        if (Array.isArray(reportData)) {
-          appendSheet('Report Data', reportData);
-        } else {
-          appendSheet('Data', reportData);
-        }
-      }
+      const wb = buildReportWorkbook(selectedReport, reportData);
 
       // Download File
       const fileName = `${selectedReport}_${getFormattedDate()}.xlsx`;
@@ -337,6 +305,20 @@ const AdminReports = () => {
     }
   };
 
+  const handleDownloadAll = async () => {
+    try {
+      setZipProgress('Preparing reports…');
+      await downloadReportArchive(reportTypes, adminApi.fetchReportData, { school: filters.school, programme: filters.programme, year: filters.year }, (current, total) => {
+        setZipProgress(`Preparing report ${current} of ${total}…`);
+      });
+      showToast('Reports ZIP downloaded', 'success');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      setZipProgress(null);
+    }
+  };
+
   const selectedReportData = reportTypes.find(r => r.id === selectedReport);
 
   return (
@@ -345,9 +327,12 @@ const AdminReports = () => {
       <AdminTabs />
 
       <div className="max-w-7xl mx-auto px-4 py-6">
-        <div className="mb-6">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-gray-900">Reports & Analytics</h1>
-
+          <Button onClick={handleDownloadAll} disabled={loadingConfig || Boolean(zipProgress)}>
+            <DocumentArrowDownIcon className="mr-2 h-5 w-5" />
+            {zipProgress || "Download All Reports (ZIP)"}
+          </Button>
         </div>
 
         {/* Report Types */}

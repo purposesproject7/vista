@@ -1,4 +1,5 @@
 import express from "express";
+import { getProjectReviewOptions, setProjectReviewAward } from "../controllers/projectReviewOptionsController.js";
 import * as facultyController from "../controllers/facultyController.js";
 import { authenticate } from "../middlewares/auth.js";
 import { requireRole } from "../middlewares/rbac.js";
@@ -29,6 +30,9 @@ router.post(
   validateRequired(["studentIds", "newName"]),
   facultyController.mergeProjects
 );
+
+router.get("/projects/:id/review-options", broadcastBlockMiddleware, getProjectReviewOptions);
+router.put("/projects/:id/review-best-project", broadcastBlockMiddleware, setProjectReviewAward);
 
 router.get(
   "/projects/:id",

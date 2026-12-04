@@ -1,5 +1,5 @@
 import { reviewNamesMatch } from "../utils/reviewIdentity.js";
-import { canonicalContext, contextFields, readMasterContext } from "../utils/academicContext.js";
+import { canonicalContext, readMasterContext } from "../utils/academicContext.js";
 import Marks from "../models/marksSchema.js";
 import Student from "../models/studentSchema.js";
 import Faculty from "../models/facultySchema.js";
@@ -28,7 +28,7 @@ export class MarksService {
     } = data;
 
     // Determine faculty type
-    const { facultyType, project: projectDoc, review, reviewType } = await getFacultyTypeForProject(
+    const { facultyType, project: projectDoc, review, reviewType, assignedPanel } = await getFacultyTypeForProject(
       facultyId,
       project,
       requestedReviewType,
@@ -83,19 +83,22 @@ export class MarksService {
       }
     }
 
-    // A faculty member can evaluate several programmes. The mark belongs to
-    // the student's academic context, not the faculty's first programme.
-    const { school, program } = studentDoc;
+    // A mark belongs to the team's evaluation context (the rubric it was
+    // graded on), not the student's home programme or the faculty's.
+    const { school, program } = projectDocFull;
 
     if (!studentDoc.academicYear) {
       throw new Error("Student profile incomplete: Academic Year missing.");
     }
+
+    const panel = facultyType === "panel" ? assignedPanel?._id : undefined;
 
     // Create or update marks
     let marks;
     if (existingMarks) {
       marks = existingMarks;
       marks.faculty = facultyId;
+      marks.panel = panel;
       marks.school = school;
       marks.program = program;
       marks.academicYear = studentDoc.academicYear;
@@ -112,6 +115,7 @@ export class MarksService {
         reviewType,
         faculty: facultyId,
         facultyType,
+        panel,
         academicYear: studentDoc.academicYear,
         school,
         program,
@@ -218,8 +222,9 @@ export class MarksService {
     await this.validateStudentProject(student, assignment.project);
     this.validateScores({ componentMarks: marks.componentMarks, totalMarks: marks.totalMarks, maxTotalMarks: marks.maxTotalMarks, ...updates }, assignment.review);
     marks.reviewType = assignment.reviewType;
-    marks.school = student.school;
-    marks.program = student.program;
+    // The team's evaluation context, as on creation
+    marks.school = assignment.project.school;
+    marks.program = assignment.project.program;
     marks.academicYear = student.academicYear;
 
     // Update allowed fields
@@ -283,9 +288,10 @@ export class MarksService {
   static async validateStudentProject(student, project) {
     if (!project.students.some(value => String(value?._id || value) === String(student._id))) throw new Error("Student does not belong to this project.");
     const master = await readMasterContext();
-    const studentContext = canonicalContext(student, master);
-    const projectContext = canonicalContext(project, master);
-    if (contextFields.some(field => studentContext[field] !== projectContext[field])) throw new Error("Student and project academic contexts do not match.");
+    // Members may come from other schools/programmes; only the year must match.
+    const studentYear = canonicalContext({ academicYear: student.academicYear }, master).academicYear;
+    const projectYear = canonicalContext({ academicYear: project.academicYear }, master).academicYear;
+    if (studentYear !== projectYear) throw new Error("Student and project academic years do not match.");
   }
 
   static validateScores(data, review) {

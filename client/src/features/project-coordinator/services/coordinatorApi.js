@@ -80,6 +80,7 @@ const adaptProject = (backendProject) => {
     department: backendProject.department,
     academicYear: backendProject.academicYear,
     status: backendProject.status || "active",
+    bestProject: backendProject.bestProject || false,
     teamMembers:
       backendProject.students?.map((s) => ({
         _id: s._id,

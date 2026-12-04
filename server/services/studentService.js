@@ -1,4 +1,4 @@
-import { canonicalContext, contextError, readMasterContext, contextFields, contextValue } from "../utils/academicContext.js";
+import { canonicalContext, contextError, readMasterContext, contextFields, contextValue, escapeRegex } from "../utils/academicContext.js";
 import { reviewNamesMatch } from "../utils/reviewIdentity.js";
 import Student from "../models/studentSchema.js";
 import Project from "../models/projectSchema.js";
@@ -20,10 +20,46 @@ function generateDefaultPassword() {
 
 export class StudentService {
   /**
+   * A registration number repeats across academic contexts. `context` narrows
+   * the lookup: a year string, or { school, program, academicYear } (any subset).
+   * Lookups that still match several records fail instead of guessing.
+   */
+  static identityQuery(regNo, context) {
+    const fields = typeof context === "string" ? { academicYear: context } : context || {};
+    return { regNo, ...Object.fromEntries(contextFields.filter(field => fields[field]).map(field => [field, fields[field]])) };
+  }
+
+  static contextOf(record) {
+    return { school: record.school, program: record.program, academicYear: record.academicYear };
+  }
+
+  /**
+   * Marking schemas for the given contexts; `get(record)` finds the schema of
+   * any record (student, project, schema) by its canonical context.
+   */
+  static async schemasByContext(records) {
+    const master = await readMasterContext();
+    const key = record => {
+      const canonical = canonicalContext(record, master, { strict: false });
+      return contextFields.map(field => contextValue(canonical[field])).join('|');
+    };
+    const contexts = new Map(records.map(record => [key(record), this.contextOf(record)]));
+    const byKey = new Map();
+    if (contexts.size) {
+      for (const schema of await MarkingSchema.find({ $or: [...contexts.values()] }).lean()) {
+        const schemaKey = key(schema);
+        if (byKey.has(schemaKey)) throw contextError('Conflicting marking schemas exist for an academic context.');
+        byKey.set(schemaKey, schema);
+      }
+    }
+    return { get: record => byKey.get(key(record)) };
+  }
+
+  /**
    * Get student by registration number
    */
-  static async getStudentByRegNo(regNo, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) })
+  static async getStudentByRegNo(regNo, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context))
       .populate({
         path: 'guideMarks',
         select: 'reviewType totalMarks componentMarks isSubmitted facultyType'
@@ -37,32 +73,6 @@ export class StudentService {
     if (!student) {
       return null;
     }
-
-    // Fetch schema map for accurate review processing
-    let reviewTypes = null;
-    let schemaReviews = [];
-    try {
-      const schema = await MarkingSchema.findOne({
-        school: student.school,
-        program: student.program,
-        academicYear: student.academicYear
-      }).lean();
-      if (schema && schema.reviews) {
-        schemaReviews = schema.reviews;
-        reviewTypes = new Map();
-        schema.reviews.forEach(r => {
-          const rName = r.reviewName || r.name;
-          if (rName) {
-            reviewTypes.set(rName, r.facultyType);
-          }
-        });
-      }
-    } catch (err) {
-      throw err;
-    }
-
-    // Process Maps to Objects
-    const processedStudent = this.processStudentData(student, reviewTypes, schemaReviews);
 
     // Find active project for this student
     const project = await Project.findOne({
@@ -79,6 +89,28 @@ export class StudentService {
         }
       })
       .lean();
+
+    // Fetch the rubric of the team's evaluation context (home context if no team)
+    let reviewTypes = null;
+    let schemaReviews = [];
+    try {
+      const schema = await MarkingSchema.findOne(this.contextOf(project || student)).lean();
+      if (schema && schema.reviews) {
+        schemaReviews = schema.reviews;
+        reviewTypes = new Map();
+        schema.reviews.forEach(r => {
+          const rName = r.reviewName || r.name;
+          if (rName) {
+            reviewTypes.set(rName, r.facultyType);
+          }
+        });
+      }
+    } catch (err) {
+      throw err;
+    }
+
+    // Process Maps to Objects
+    const processedStudent = this.processStudentData(student, reviewTypes, schemaReviews);
 
     // Add guide and panel details AND project info
     // Also attach teammates for the details modal
@@ -149,22 +181,6 @@ export class StudentService {
       }
     } catch (e) { /* non-fatal – best-effort validation */ }
 
-
-    // Each student uses their own context's rubric. Combining review IDs from
-    // different programmes/years would attach the wrong components and roles.
-    const master = await readMasterContext();
-    const schemaQuery = buildCoordinatorFilterQuery(filters, `${CONTEXT}:SchemaLookup`).query;
-    const schemas = await MarkingSchema.find(schemaQuery).lean();
-    const key = record => {
-      const canonical = canonicalContext(record, master, { strict: false });
-      return contextFields.map(field => contextValue(canonical[field])).join('|');
-    };
-    const schemasByContext = new Map();
-    for (const schema of schemas) {
-      const schemaKey = key(schema);
-      if (schemasByContext.has(schemaKey)) throw contextError('Conflicting marking schemas exist for an academic context.');
-      schemasByContext.set(schemaKey, schema);
-    }
 
     // Fetch students with populated marks
     const students = await Student.find(query)
@@ -242,6 +258,7 @@ export class StudentService {
           }
 
           studentProjectMap[studentIdStr] = {
+            context: { school: project.school, program: project.program, academicYear: project.academicYear },
             guide: project.guideFaculty ? project.guideFaculty.name : "N/A",
             panelMember: panelMembers,
             projectTitle: project.name || null,
@@ -252,10 +269,16 @@ export class StudentService {
       });
     }
 
+    // Each student is graded on their team's rubric (the evaluation context),
+    // which may belong to another programme or school than the student's own.
+    // Students without a team fall back to their home context's rubric.
+    const evaluationContext = student => studentProjectMap[student._id.toString()]?.context || student;
+    const schemasByContext = await this.schemasByContext(students.map(evaluationContext));
+
     return students.map((student) => {
       const projectDetails = studentProjectMap[student._id.toString()] || {};
       return {
-        ...this.processStudentData(student, null, schemasByContext.get(key(student))?.reviews || []),
+        ...this.processStudentData(student, null, schemasByContext.get(evaluationContext(student))?.reviews || []),
         guide: projectDetails.guide || "N/A",
         panelMember: projectDetails.panelMember || "N/A",
         projectTitle: projectDetails.projectTitle,
@@ -268,7 +291,7 @@ export class StudentService {
   /**
    * Update student details
    */
-  static async updateStudent(regNo, updates, userId, academicYear) {
+  static async updateStudent(regNo, updates, userId, context) {
     const allowedFields = [
       "name",
       "emailId",
@@ -287,7 +310,7 @@ export class StudentService {
 
     // Validate school/program change
     if (updates.school || updates.program) {
-      const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+      const student = await Student.findOne(this.identityQuery(regNo, context));
       if (!student) {
         throw new Error("Student not found.");
       }
@@ -323,14 +346,24 @@ export class StudentService {
       throw new Error("No valid fields to update.");
     }
 
+    // Name, email and phone describe the person: keep every record of this regNo in step
+    const personal = Object.fromEntries(["name", "emailId", "phoneNumber"].filter(field => validUpdates[field] !== undefined).map(field => [field, validUpdates[field]]));
+    if (personal.emailId) {
+      const clash = await Student.collection.findOne({ emailId: new RegExp(`^${escapeRegex(personal.emailId)}$`, "i"), regNo: { $ne: regNo } }, { projection: { regNo: 1 } });
+      if (clash) throw new Error(`Email ${personal.emailId} already belongs to registration number ${clash.regNo}.`);
+    }
+
     const updatedStudent = await Student.findOneAndUpdate(
-      { regNo, ...(academicYear ? { academicYear } : {}) },
+      this.identityQuery(regNo, context),
       { $set: validUpdates },
       { new: true, runValidators: true }
     );
 
     if (!updatedStudent) {
       throw new Error("Student not found.");
+    }
+    if (Object.keys(personal).length) {
+      await Student.collection.updateMany({ regNo: updatedStudent.regNo, _id: { $ne: updatedStudent._id } }, { $set: personal });
     }
 
     logger.info("student_updated", {
@@ -345,8 +378,8 @@ export class StudentService {
   /**
    * Undo PAT for a student
    */
-  static async undoStudentPAT(regNo, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+  static async undoStudentPAT(regNo, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
     if (!student) throw new Error("Student not found.");
 
     const marksDocs = await Marks.find({ student: student._id, remarks: /\[PAT\]/i });
@@ -360,7 +393,7 @@ export class StudentService {
     // Use findOneAndUpdate to avoid full-document validation (which requires
     // the `password` field and causes a validation error on student.save())
     const updatedStudent = await Student.findOneAndUpdate(
-      { regNo, ...(academicYear ? { academicYear } : {}) },
+      this.identityQuery(regNo, context),
       { $set: { PAT: false } },
       { new: true }
     );
@@ -380,8 +413,8 @@ export class StudentService {
   /**
    * Delete student
    */
-  static async deleteStudent(regNo, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+  static async deleteStudent(regNo, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
 
     if (!student) {
       throw new Error("Student not found.");
@@ -421,8 +454,8 @@ export class StudentService {
   /**
    * Update student marks (ADMIN001 only)
    */
-  static async updateStudentMarks(regNo, reviewsData, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) })
+  static async updateStudentMarks(regNo, reviewsData, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context))
       .populate({
         path: 'guideMarks',
         select: 'reviewType totalMarks componentMarks isSubmitted facultyType'
@@ -714,24 +747,22 @@ export class StudentService {
   }
 
   /**
-   * Get marking schema for student's school/department
+   * Get marking schema for the student's evaluation context (their team's)
    */
-  static async getMarkingSchemaForStudent(regNo) {
-    const student = await Student.findOne({ regNo });
+  static async getMarkingSchemaForStudent(regNo, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
 
     if (!student) {
       throw new Error("Student not found.");
     }
 
-    const schema = await MarkingSchema.findOne({
-      school: student.school,
-      program: student.program,
-      academicYear: student.academicYear,
-    }).lean();
+    // Graded on the team's rubric, which may be another programme's
+    const project = await Project.findOne({ students: student._id, status: "active" }).select("school program academicYear").lean();
+    const schema = await MarkingSchema.findOne(this.contextOf(project || student)).lean();
 
     if (!schema) {
       throw new Error(
-        "Marking schema not found for student's academic context."
+        "Marking schema not found for the student's evaluation context."
       );
     }
 
@@ -799,8 +830,10 @@ export class StudentService {
           continue;
         }
 
-        // Check if student already exists
-        const existing = await Student.findOne({ regNo: studentData.regNo, academicYear });
+        // The same regNo in another school, programme or year is a separate
+        // record (e.g. CSE this year, Mechanical next year); only an exact
+        // context match updates an existing one.
+        const existing = await Student.findOne({ regNo: studentData.regNo, school, program, academicYear });
 
         if (existing) {
           // Update existing student
@@ -808,9 +841,6 @@ export class StudentService {
           existing.emailId = studentData.emailId;
           existing.phoneNumber =
             studentData.phoneNumber || existing.phoneNumber;
-          existing.school = school;
-          existing.program = program;
-          existing.academicYear = academicYear;
 
           await existing.save();
           results.updated++;
@@ -856,7 +886,8 @@ export class StudentService {
 
           await student.save();
 
-          EmailService.sendWelcomeEmail(
+          // A record added to an existing student keeps their current password
+          if (!student.$locals.linkedRecord) EmailService.sendWelcomeEmail(
             student.emailId,
             student.name,
             rawPassword,

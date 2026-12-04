@@ -9,6 +9,7 @@ import GlobalErrorBoundary from "./shared/components/GlobalErrorBoundary";
 import FacultyDashboard from "./features/faculty/pages/FacultyDashboard";
 import StudentDashboard from "./features/student/pages/StudentDashboard";
 import FacultyTutorial from "./features/faculty/pages/tutorial/FacultyTutorial";
+import AcademicContextGuide from "./shared/pages/AcademicContextGuide";
 import GuideReviews from "./features/faculty/pages/GuideReviews";
 import StudentManagement from "./features/admin/pages/StudentManagement";
 import FacultyManagement from "./features/admin/pages/FacultyManagement";
@@ -16,6 +17,7 @@ import AdminManagement from "./features/admin/pages/AdminManagement";
 import ProjectManagement from "./features/admin/pages/ProjectManagement";
 import PanelManagementLanding from "./features/admin/pages/PanelManagementLanding";
 import AdminReports from "./features/admin/pages/AdminReports";
+import MarksStatus from "./features/admin/pages/MarksStatus";
 import AdminSettings from "./features/admin/pages/AdminSettings";
 import RequestManagement from "./features/admin/pages/RequestManagement";
 import AdminBroadcasts from "./features/admin/pages/AdminBroadcasts";
@@ -32,6 +34,7 @@ import CoordinatorRequestAccess from "./features/project-coordinator/pages/Reque
 import CoordinatorRubricsManagement from "./features/project-coordinator/pages/RubricsManagement";
 import CoordinatorModificationsManagement from "./features/project-coordinator/pages/ModificationsManagement";
 import CoordinatorReports from "./features/project-coordinator/pages/CoordinatorReports";
+import ProjectContinuationPage from "./features/project-continuation/ProjectContinuationPage";
 
 import Login from "./features/auth/pages/Login";
 import ForgotPassword from "./features/auth/pages/ForgotPassword";
@@ -251,10 +254,26 @@ function AppRoutes() {
                   }
                 />
                 <Route
+                  path="project-continuation"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <ProjectContinuationPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="reports"
                   element={
                     <ProtectedRoute allowedRoles={["admin"]}>
                       <AdminReports />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="marks-status"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <MarksStatus />
                     </ProtectedRoute>
                   }
                 />
@@ -279,6 +298,14 @@ function AppRoutes() {
                   element={
                     <ProtectedRoute allowedRoles={["admin"]}>
                       <AdminBroadcasts />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="context-guide"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <AcademicContextGuide />
                     </ProtectedRoute>
                   }
                 />
@@ -328,6 +355,14 @@ function AppRoutes() {
                   }
                 />
                 <Route
+                  path="project-continuation"
+                  element={
+                    <ProtectedRoute allowedRoles={["project_coordinator"]}>
+                      <ProjectContinuationPage coordinator />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="requests"
                   element={
                     <ProtectedRoute allowedRoles={["project_coordinator"]}>
@@ -364,6 +399,14 @@ function AppRoutes() {
                   element={
                     <ProtectedRoute allowedRoles={["project_coordinator"]}>
                       <CoordinatorReports />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="context-guide"
+                  element={
+                    <ProtectedRoute allowedRoles={["project_coordinator"]}>
+                      <AcademicContextGuide />
                     </ProtectedRoute>
                   }
                 />

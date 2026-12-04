@@ -28,7 +28,7 @@ export async function openDb() {
 export const hashedPassword = () => bcrypt.hash(PASSWORD, 10);
 
 /** Start the real server on `port` and log each email in, keyed by its local part. */
-export async function startServer(port, emails) {
+export async function startServer(port, emails, env = {}) {
   server = spawn(process.execPath, ["index.js"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: {
@@ -37,6 +37,7 @@ export async function startServer(port, emails) {
       // A model that cannot load: accepting a title skips the (non-fatal)
       // embedding step instead of downloading a model.
       EMBEDDING_MODEL: "none/none",
+      ...env,
     },
     stdio: "ignore",
   });

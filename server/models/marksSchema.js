@@ -69,6 +69,9 @@ const marksSchema = new mongoose.Schema(
       required: true,
     },
 
+    // The panel that was assigned when this mark was submitted.
+    panel: { type: mongoose.Schema.Types.ObjectId, ref: "Panel" },
+
     academicYear: {
       type: String,
       required: true,

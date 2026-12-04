@@ -81,7 +81,7 @@ const StudentEditModal = ({ isOpen, onClose, student, onSuccess }) => {
                 emailId: formData.emailId,
                 phoneNumber: formData.phoneNumber,
                 PAT: formData.PAT
-            });
+            }, student);
 
             if (!studentResponse.success) {
                 showToast(studentResponse.message || 'Failed to update student', 'error');
@@ -112,7 +112,7 @@ const StudentEditModal = ({ isOpen, onClose, student, onSuccess }) => {
     const handleSaveMarks = async () => {
         try {
             setLoading(true);
-            const response = await updateStudentMarks(student.regNo, marksData);
+            const response = await updateStudentMarks(student.regNo, marksData, student);
 
             if (response.success) {
                 showToast('Student marks updated successfully', 'success');

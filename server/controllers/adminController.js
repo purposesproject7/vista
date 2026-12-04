@@ -188,7 +188,12 @@ export async function updateMarkingSchema(req, res) {
       });
     }
 
-    Object.assign(schema, req.body);
+    if (!canAdminSchool(req.user, schema.school)) {
+      return res.status(403).json({ success: false, message: "This rubric is outside your school." });
+    }
+    const { school: _school, program: _program, academicYear: _year, ...updates } = req.body;
+    if (Array.isArray(updates.reviews)) await MarkingSchemaService.assertReviewIdentitiesPreserved(schema, updates.reviews);
+    Object.assign(schema, updates);
     await schema.save();
 
     logger.info("marking_schema_updated", {
@@ -1181,41 +1186,6 @@ export async function getAllPanelsWithProjects(req, res) {
   }
 }
 
-export async function markAsBestProject(req, res) {
-  try {
-    const { id } = req.params;
-    const project = await Project.findById(id);
-
-    if (!project) {
-      return res.status(404).json({
-        success: false,
-        message: "Project not found.",
-      });
-    }
-
-    project.bestProject = !project.bestProject;
-    await project.save();
-
-    logger.info("project_marked_best", {
-      projectId: id,
-      bestProject: project.bestProject,
-      updatedBy: req.user._id,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: `Project ${project.bestProject ? "marked" : "unmarked"
-        } as best project.`,
-      data: { bestProject: project.bestProject },
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
-  }
-}
-
 /**
  * Create project (admin)
  */
@@ -1405,12 +1375,16 @@ export async function getAllStudents(req, res) {
   }
 }
 
+// Which record of a regNo to act on: it may exist in several schools,
+// programmes and years. Query params only, since update bodies carry new values.
+const studentLookup = req => ({ school: req.query.school, program: req.query.program, academicYear: req.query.academicYear || req.body?.academicYear });
+
 /**
  * Get student by registration number (admin)
  */
 export async function getStudentByRegNo(req, res) {
   try {
-    const student = await StudentService.getStudentByRegNo(req.params.regNo, req.query.academicYear);
+    const student = await StudentService.getStudentByRegNo(req.params.regNo, studentLookup(req));
 
     if (!student) {
       return res.status(404).json({
@@ -1439,12 +1413,13 @@ export async function createStudent(req, res) {
     const { regNo, name, emailId, phoneNumber, guideEmpId, school, program, academicYear } =
       req.body;
 
-    // Check if student already exists
-    const existing = await StudentService.getStudentByRegNo(regNo, req.body.academicYear);
+    // The same regNo may exist in another school, programme or year
+    const context = { school, program, academicYear };
+    const existing = await StudentService.getStudentByRegNo(regNo, context);
     if (existing) {
       return res.status(400).json({
         success: false,
-        message: `Student with registration number ${regNo} already exists`,
+        message: `Student with registration number ${regNo} already exists in this school, programme and year`,
       });
     }
 
@@ -1458,7 +1433,7 @@ export async function createStudent(req, res) {
     );
 
     if (result.created === 1) {
-      const student = await StudentService.getStudentByRegNo(regNo, req.body.academicYear);
+      const student = await StudentService.getStudentByRegNo(regNo, context);
 
       res.status(201).json({
         success: true,
@@ -1576,7 +1551,7 @@ export async function updateStudent(req, res) {
       req.params.regNo,
       req.body,
       req.user._id,
-      req.query.academicYear || req.body.academicYear
+      studentLookup(req)
     );
 
     res.status(200).json({
@@ -1600,7 +1575,7 @@ export async function undoStudentPAT(req, res) {
     const student = await StudentService.undoStudentPAT(
       req.params.regNo,
       req.user._id,
-      req.query.academicYear
+      studentLookup(req)
     );
 
     res.status(200).json({
@@ -1625,7 +1600,7 @@ export async function updateStudentMarks(req, res) {
       req.params.regNo,
       req.body.reviews,
       req.user._id,
-      req.query.academicYear || req.body.academicYear
+      studentLookup(req)
     );
 
     res.status(200).json({
@@ -1646,7 +1621,7 @@ export async function updateStudentMarks(req, res) {
  */
 export async function deleteStudent(req, res) {
   try {
-    await StudentService.deleteStudent(req.params.regNo, req.user._id, req.query.academicYear);
+    await StudentService.deleteStudent(req.params.regNo, req.user._id, studentLookup(req));
 
     res.status(200).json({
       success: true,
@@ -1674,6 +1649,12 @@ export async function updateProject(req, res) {
         success: false,
         message: "Project ID is required",
       });
+    }
+
+    const record = await Project.findById(id).select("school").lean();
+    if (!record) return res.status(404).json({ success: false, message: "Project not found." });
+    if (!canAdminSchool(req.user, record.school)) {
+      return res.status(403).json({ success: false, message: "This project is outside your school." });
     }
 
     const project = await ProjectService.updateProjectDetails(

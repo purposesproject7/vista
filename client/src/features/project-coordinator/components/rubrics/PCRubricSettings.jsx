@@ -125,8 +125,7 @@ const PCRubricSettings = ({ filters }) => {
             updatedReviews.push(reviewData);
         }
 
-        await saveMarkingSchema(updatedReviews);
-        setShowReviewEditor(false);
+        if (await saveMarkingSchema(updatedReviews)) setShowReviewEditor(false);
     };
 
     const saveMarkingSchema = async (updatedReviews) => {
@@ -142,8 +141,9 @@ const PCRubricSettings = ({ filters }) => {
             await createOrUpdateMarkingSchema(payload);
             showToast("Marking schema saved successfully", "success");
             await fetchMarkingSchema();
+            return true;
         } catch (error) {
-            showToast("Failed to save marking schema", "error");
+            showToast(error.response?.data?.message || "Failed to save marking schema", "error");
         } finally {
             setLoading(false);
         }
@@ -271,6 +271,7 @@ const PCRubricSettings = ({ filters }) => {
                                                     <Button
                                                         variant="secondary"
                                                         size="sm"
+                                                        aria-label={`Edit ${review.displayName}`}
                                                         onClick={() => handleEditReview(review, idx)}
                                                     >
                                                         <PencilIcon className="w-4 h-4" />

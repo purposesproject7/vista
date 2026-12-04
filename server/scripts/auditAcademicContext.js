@@ -57,16 +57,19 @@ export async function auditAcademicContext() {
       }
     }
   }
-  const registrations = new Set();
+  // A regNo may repeat across contexts, but its records must describe one person
+  const regNoByEmail = new Map();
   for (const student of students.values()) {
-    if (registrations.has(contextValue(student.regNo))) issue('Student.registrationAcrossYears');
-    registrations.add(contextValue(student.regNo));
+    const email = contextValue(student.emailId), regNo = contextValue(student.regNo);
+    if (regNoByEmail.has(email) && regNoByEmail.get(email) !== regNo) issue('Student.emailAcrossRegistrations');
+    regNoByEmail.set(email, regNo);
   }
   for (const project of projects.values()) {
     for (const id of project.students || []) {
       const student = students.get(String(id));
       if (!student) issue('Project.missingStudent');
-      else if (key(student) !== key(project)) issue('Project.studentContextMismatch');
+      // Teams may mix schools/programmes; members only share the team's year.
+      else if (key({ academicYear: student.academicYear }) !== key({ academicYear: project.academicYear })) issue('Project.studentYearMismatch');
     }
     const schema = schemas.get(key(project));
     if (!schema) { issue('Project.missingMarkingSchema'); continue; }
@@ -79,8 +82,9 @@ export async function auditAcademicContext() {
     for (const record of rows.get(modelName)) {
       const student = students.get(String(record.student)), project = projects.get(String(record.project));
       if (!student) issue(`${modelName}.missingStudent`);
-      else if (key(record) !== key(student)) issue(`${modelName}.studentContextMismatch`);
+      // Records belong to the team's evaluation context, not the student's home context.
       if (!project) issue(`${modelName}.missingProject`);
+      else if (key(record) !== key(project)) issue(`${modelName}.projectContextMismatch`);
       else if (!(project.students || []).some(id => String(id) === String(record.student))) issue(`${modelName}.studentOutsideProject`);
       const schema = project && schemas.get(key(project));
       if (schema) {

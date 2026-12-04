@@ -11,6 +11,27 @@ There are two separate issues:
 
 The inspected account, employee ID 52275, lists IDP in its profile. Faculty evaluation access must therefore follow actual guide/panel assignments, rather than assuming the first profile programme is the programme being evaluated. No faculty password was changed and no production account was impersonated.
 
+## Home vs evaluation context
+
+Updated 28 November 2026 (branch `final-edits`). Admins and coordinators can read the same explanation in the app under **user menu → Academic Context Guide** (`/admin/context-guide`, `/coordinator/context-guide`).
+
+- **Levels.** School → Programme → Academic Year. A programme belongs to exactly one school. Codes and names are exact aliases of one canonical name.
+- **Home context (student).** The student's own school · programme · year. It decides which coordinator lists, edits, uploads and reports on the student. Report programme filters use it.
+- **Evaluation context (team).** The team's school · programme · year, set from the guide's school and programme at creation (a guide mismatch needs the explicit override). It decides the rubric, review windows, PPT rules, the panel, the faculty dashboard context, stored marks and faculty requests. **Every member is graded on the team's rubric**, whatever their home programme.
+- **Mixed teams.** Members may come from other schools and programmes, but they must share the team's academic year. Example: a SCOPE B.Tech CSE guide's 2026-27 team with a CSE student and an SMEC Mechanical student is a SCOPE · B.Tech CSE · 2026-27 team. Both students are marked on that rubric. The SCOPE CSE coordinator runs its reviews, and the SMEC coordinator still lists the Mechanical student with those marks.
+- **Panels.** A panel has one evaluation context, and only teams in that full context can be assigned to it. Panel members may be faculty of any school.
+- **Faculty dashboard.** The Evaluation Context selector offers only the contexts in which the faculty member has teams in the selected mode (Guide or Panel). The selector is never locked to the faculty member's own school. A step with a single option is shown locked, and a faculty member with teams in several contexts switches between them.
+- **Records.** Marks and faculty requests store the evaluation context. Totals and report review IDs resolve against the team's rubric, falling back to the student's home rubric when there is no team. Older marks may carry the student's or the faculty member's programme. Reports resolve them through their project, and the audit lists them as `projectContextMismatch`.
+- **One student, several records.** A registration number may hold one record per school · programme · year. For example, CSE in 2026-27 and Mechanical in 2027-28, or two programmes in one year. The unique keys are `(regNo, school, program, academicYear)` and `(emailId, school, program, academicYear)`. An upload or create with an exact context match updates that record, and any other context adds a record. The records of a regNo are one person:
+  - An email address belongs to one regNo.
+  - A new record inherits the existing password and sends no welcome email.
+  - Password changes and resets (OTP included) reach every record.
+  - Name, email and phone edits are copied to every record.
+
+  Sign-in opens one record: current year first, then a record in an active team, then the newest. Lookups by regNo or email that match several records fail instead of guessing. Coordinators resolve the record in their own context, and admin requests pass the record's `school`, `program` and `academicYear` as query parameters. Team creation picks the record in the team's own programme. Two records of one person cannot share a team.
+- **Index migration.** Existing databases still hold the old unique `regNo_1_academicYear_1` and `emailId_1` indexes. Run `npm run migrate-student-identity` (dry run), then `npm run migrate-student-identity -- --apply`, once per environment after deploying.
+- **Audit.** `npm run audit-context` now reports `Project.studentYearMismatch`, `Marks/Request.projectContextMismatch` and `Student.emailAcrossRegistrations`, instead of the student-context and repeated-registration findings.
+
 ## Changes
 
 | Area | Issue | Result |
@@ -27,7 +48,7 @@ The inspected account, employee ID 52275, lists IDP in its profile. Faculty eval
 | Project lists | Guide/panel list methods deleted the requested academic year. | The selected year is preserved and enforced. |
 | Imports | Project/student imports could select another year's student by registration number; mixed-context project batches shared the first row's caches/configuration. | Imports resolve students by year, split project batches by context and verify member context. |
 | Student identity | Registration numbers are unique per year, but many reads and mutations assumed global uniqueness. | Ambiguous registration/email lookups fail explicitly. Student self-service uses authenticated identity; admin/coordinator service calls can supply year. |
-| Team integrity | A normal edit could leave a student, project and panel in different contexts. | Document saves validate project members/panels and prevent moving one student out of an active team's context, including saves that skip ordinary validation. |
+| Team integrity | A normal edit could leave a student, project and panel in different years or panel contexts. | Teams may mix schools and programmes (see "Home vs evaluation context"). Document saves require every member in the team's academic year, require panels in the team's full context and prevent changing one member's year while in an active team, including saves that skip ordinary validation. |
 | Panel assignment | Raw context comparisons rejected aliases; some assignment paths omitted the year or let a specialization override bypass context checks. | Assignment/reassignment compares canonical school/programme/year. Bulk panel assignment is scoped to the coordinator/admin selection, selects a panel from the project's context and rejects ambiguous project/panel names. |
 | Evaluation permissions | Guide membership took precedence over Panel mode; main-panel membership could grant access despite a review-specific replacement panel. | Requested guide/panel role is checked independently. A review-specific panel replaces the main panel for that review. Membership works through faculty references or employee IDs. |
 | Marks | Foreign students, mismatched contexts, inactive/unconfigured reviews and inconsistent component totals could be accepted. | Service validation checks student-project membership/context, configured review/role, component identities/maxima and total sums. PPT is required only when configured. Student mark references use addToSet. |

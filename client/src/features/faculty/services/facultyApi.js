@@ -61,12 +61,11 @@ export const acceptTitleAbstract = async (projectId) => {
 };
 
 /**
- * Names of the programmes in which the logged-in faculty has teams (as guide
- * or panel member) in the given school.
+ * The logged-in faculty's active teams, as guide and as panel member, across
+ * every school, programme and year.
  */
-export const getTeamPrograms = async (school) => {
-  const response = await api.get("/faculty/projects", { params: { school } });
+export const getFacultyAssignments = async () => {
+  const response = await api.get("/faculty/projects");
   const data = response.data.data || {};
-  const projects = Array.isArray(data) ? data : [...(data.guideProjects || []), ...(data.panelProjects || [])];
-  return new Set(projects.map((p) => p.program));
+  return { guide: data.guideProjects || [], panel: data.panelProjects || [] };
 };
