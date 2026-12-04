@@ -1,4 +1,5 @@
 import express from "express";
+import { getProjectContinuationOptions, createProjectContinuation, updateProjectContinuationSetting } from "../controllers/projectContinuationController.js";
 import * as coordinatorController from "../controllers/projectCoordinatorController.js";
 import { authenticate } from "../middlewares/auth.js";
 import { requireRole } from "../middlewares/rbac.js";
@@ -248,7 +249,10 @@ router.post(
 /**
  * Marking schema and component library (view and limited edit)
  */
-/* Marking schema and component library (view and limited edit) */
+router.put("/project-continuations/settings", checkCoordinatorPermission("project_management"), updateProjectContinuationSetting);
+router.get("/project-continuations", getProjectContinuationOptions);
+router.post("/project-continuations", checkCoordinatorPermission("project_management"), checkCoordinatorPermission("panel_management"), createProjectContinuation);
+
 router.get("/marking-schema", coordinatorController.getMarkingSchema);
 router.post(
   "/marking-schema",

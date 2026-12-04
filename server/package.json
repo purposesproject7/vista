@@ -28,6 +28,7 @@
     "setup-admin": "node scripts/setupAdmin001.js",
     "setup-test-accounts": "node scripts/setupTestAccounts.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
-    "audit-context": "node scripts/auditAcademicContext.js"
+    "audit-context": "node scripts/auditAcademicContext.js",
+    "migrate-student-identity": "node scripts/migrateStudentIdentityIndexes.js"
   }
 }

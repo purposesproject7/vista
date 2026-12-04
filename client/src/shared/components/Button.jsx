@@ -8,6 +8,7 @@ const Button = ({
   onClick,
   disabled = false,
   className = '',
+  'aria-label': ariaLabel,
   type = 'button'
 }) => {
   const baseStyles = 'font-semibold rounded-lg transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 inline-flex items-center justify-center whitespace-nowrap';
@@ -28,6 +29,7 @@ const Button = ({
   return (
     <button
       type={type}
+      aria-label={ariaLabel}
       onClick={onClick}
       disabled={disabled}
       className={`${baseStyles} ${variants[variant]} ${sizes[size]} ${className} ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'

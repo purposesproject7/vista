@@ -1,4 +1,7 @@
 import express from "express";
+import { getProjectContinuationOptions, createProjectContinuation, updateProjectContinuationSetting } from "../controllers/projectContinuationController.js";
+import { getMarksStatus, sendMarksAlert } from "../controllers/marksStatusController.js";
+import { getBestProject, saveBestProject, markProjectBest } from "../controllers/bestProjectController.js";
 import * as adminController from "../controllers/adminController.js";
 import { authenticate } from "../middlewares/auth.js";
 import { requireRole } from "../middlewares/rbac.js";
@@ -20,6 +23,10 @@ router.use(enforceAdminSchoolScope);
  * Master data management
  */
 router.get("/master-data", adminController.getMasterData);
+router.get("/departments/:departmentId/best-project", getBestProject);
+router.put("/departments/:departmentId/best-project", saveBestProject);
+router.get("/marks-status", getMarksStatus);
+router.post("/marks-status/:facultyId/alert", sendMarksAlert);
 
 // Bulk create master data
 router.post(
@@ -108,9 +115,13 @@ router.get(
 
 router.post(
   "/marking-schema",
-  validateRequired(["academicYear", "school", "program", "reviews"]),
+  validateRequired(["academicYear", "school", "program"]),
   adminController.createOrUpdateMarkingSchema
 );
+
+router.put("/project-continuations/settings", updateProjectContinuationSetting);
+router.get("/project-continuations", getProjectContinuationOptions);
+router.post("/project-continuations", createProjectContinuation);
 
 router.put("/marking-schema/:id", adminController.updateMarkingSchema);
 
@@ -291,7 +302,7 @@ router.post(
 
 router.put("/projects/:id", adminController.updateProject);
 
-router.patch("/projects/:id/best-project", adminController.markAsBestProject);
+router.patch("/projects/:id/best-project", markProjectBest);
 
 /**
  * Panels: CRUD and assignment

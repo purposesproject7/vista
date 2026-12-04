@@ -1,4 +1,4 @@
-import { canonicalContext, contextError, readMasterContext, contextFields, contextValue } from "../utils/academicContext.js";
+import { canonicalContext, contextError, readMasterContext, contextFields, contextValue, escapeRegex } from "../utils/academicContext.js";
 import { reviewNamesMatch } from "../utils/reviewIdentity.js";
 import Student from "../models/studentSchema.js";
 import Project from "../models/projectSchema.js";
@@ -19,6 +19,16 @@ function generateDefaultPassword() {
 }
 
 export class StudentService {
+  /**
+   * A registration number repeats across academic contexts. `context` narrows
+   * the lookup: a year string, or { school, program, academicYear } (any subset).
+   * Lookups that still match several records fail instead of guessing.
+   */
+  static identityQuery(regNo, context) {
+    const fields = typeof context === "string" ? { academicYear: context } : context || {};
+    return { regNo, ...Object.fromEntries(contextFields.filter(field => fields[field]).map(field => [field, fields[field]])) };
+  }
+
   static contextOf(record) {
     return { school: record.school, program: record.program, academicYear: record.academicYear };
   }
@@ -48,8 +58,8 @@ export class StudentService {
   /**
    * Get student by registration number
    */
-  static async getStudentByRegNo(regNo, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) })
+  static async getStudentByRegNo(regNo, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context))
       .populate({
         path: 'guideMarks',
         select: 'reviewType totalMarks componentMarks isSubmitted facultyType'
@@ -281,7 +291,7 @@ export class StudentService {
   /**
    * Update student details
    */
-  static async updateStudent(regNo, updates, userId, academicYear) {
+  static async updateStudent(regNo, updates, userId, context) {
     const allowedFields = [
       "name",
       "emailId",
@@ -300,7 +310,7 @@ export class StudentService {
 
     // Validate school/program change
     if (updates.school || updates.program) {
-      const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+      const student = await Student.findOne(this.identityQuery(regNo, context));
       if (!student) {
         throw new Error("Student not found.");
       }
@@ -336,14 +346,24 @@ export class StudentService {
       throw new Error("No valid fields to update.");
     }
 
+    // Name, email and phone describe the person: keep every record of this regNo in step
+    const personal = Object.fromEntries(["name", "emailId", "phoneNumber"].filter(field => validUpdates[field] !== undefined).map(field => [field, validUpdates[field]]));
+    if (personal.emailId) {
+      const clash = await Student.collection.findOne({ emailId: new RegExp(`^${escapeRegex(personal.emailId)}$`, "i"), regNo: { $ne: regNo } }, { projection: { regNo: 1 } });
+      if (clash) throw new Error(`Email ${personal.emailId} already belongs to registration number ${clash.regNo}.`);
+    }
+
     const updatedStudent = await Student.findOneAndUpdate(
-      { regNo, ...(academicYear ? { academicYear } : {}) },
+      this.identityQuery(regNo, context),
       { $set: validUpdates },
       { new: true, runValidators: true }
     );
 
     if (!updatedStudent) {
       throw new Error("Student not found.");
+    }
+    if (Object.keys(personal).length) {
+      await Student.collection.updateMany({ regNo: updatedStudent.regNo, _id: { $ne: updatedStudent._id } }, { $set: personal });
     }
 
     logger.info("student_updated", {
@@ -358,8 +378,8 @@ export class StudentService {
   /**
    * Undo PAT for a student
    */
-  static async undoStudentPAT(regNo, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+  static async undoStudentPAT(regNo, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
     if (!student) throw new Error("Student not found.");
 
     const marksDocs = await Marks.find({ student: student._id, remarks: /\[PAT\]/i });
@@ -373,7 +393,7 @@ export class StudentService {
     // Use findOneAndUpdate to avoid full-document validation (which requires
     // the `password` field and causes a validation error on student.save())
     const updatedStudent = await Student.findOneAndUpdate(
-      { regNo, ...(academicYear ? { academicYear } : {}) },
+      this.identityQuery(regNo, context),
       { $set: { PAT: false } },
       { new: true }
     );
@@ -393,8 +413,8 @@ export class StudentService {
   /**
    * Delete student
    */
-  static async deleteStudent(regNo, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) });
+  static async deleteStudent(regNo, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
 
     if (!student) {
       throw new Error("Student not found.");
@@ -434,8 +454,8 @@ export class StudentService {
   /**
    * Update student marks (ADMIN001 only)
    */
-  static async updateStudentMarks(regNo, reviewsData, userId, academicYear) {
-    const student = await Student.findOne({ regNo, ...(academicYear ? { academicYear } : {}) })
+  static async updateStudentMarks(regNo, reviewsData, userId, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context))
       .populate({
         path: 'guideMarks',
         select: 'reviewType totalMarks componentMarks isSubmitted facultyType'
@@ -729,8 +749,8 @@ export class StudentService {
   /**
    * Get marking schema for the student's evaluation context (their team's)
    */
-  static async getMarkingSchemaForStudent(regNo) {
-    const student = await Student.findOne({ regNo });
+  static async getMarkingSchemaForStudent(regNo, context) {
+    const student = await Student.findOne(this.identityQuery(regNo, context));
 
     if (!student) {
       throw new Error("Student not found.");
@@ -810,8 +830,10 @@ export class StudentService {
           continue;
         }
 
-        // Check if student already exists
-        const existing = await Student.findOne({ regNo: studentData.regNo, academicYear });
+        // The same regNo in another school, programme or year is a separate
+        // record (e.g. CSE this year, Mechanical next year); only an exact
+        // context match updates an existing one.
+        const existing = await Student.findOne({ regNo: studentData.regNo, school, program, academicYear });
 
         if (existing) {
           // Update existing student
@@ -819,9 +841,6 @@ export class StudentService {
           existing.emailId = studentData.emailId;
           existing.phoneNumber =
             studentData.phoneNumber || existing.phoneNumber;
-          existing.school = school;
-          existing.program = program;
-          existing.academicYear = academicYear;
 
           await existing.save();
           results.updated++;
@@ -867,7 +886,8 @@ export class StudentService {
 
           await student.save();
 
-          EmailService.sendWelcomeEmail(
+          // A record added to an existing student keeps their current password
+          if (!student.$locals.linkedRecord) EmailService.sendWelcomeEmail(
             student.emailId,
             student.name,
             rawPassword,

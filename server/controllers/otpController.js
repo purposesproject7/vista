@@ -23,7 +23,7 @@ export async function sendOTP(req, res) {
 
     // Check if faculty or student exists
     const faculty = await Faculty.findOne({ emailId });
-    const account = faculty || (await Student.findOne({ emailId }));
+    const account = faculty || (await Student.findAccount(emailId));
     if (!account) {
       return res.status(404).json({
         success: false,
@@ -110,7 +110,7 @@ export async function verifyOTPAndResetPassword(req, res) {
 
     // Find faculty or student
     const faculty = await Faculty.findOne({ emailId });
-    const account = faculty || (await Student.findOne({ emailId }));
+    const account = faculty || (await Student.findAccount(emailId));
     if (!account) {
       OTPService.deleteOTP(emailId);
       return res.status(404).json({

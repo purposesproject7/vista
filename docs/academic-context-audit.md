@@ -22,7 +22,15 @@ Updated 28 November 2026 (branch `final-edits`). Admins and coordinators can rea
 - **Panels.** A panel has one evaluation context, and only teams in that full context can be assigned to it. Panel members may be faculty of any school.
 - **Faculty dashboard.** The Evaluation Context selector offers only the contexts in which the faculty member has teams in the selected mode (Guide or Panel). The selector is never locked to the faculty member's own school. A step with a single option is shown locked, and a faculty member with teams in several contexts switches between them.
 - **Records.** Marks and faculty requests store the evaluation context. Totals and report review IDs resolve against the team's rubric, falling back to the student's home rubric when there is no team. Older marks may carry the student's or the faculty member's programme. Reports resolve them through their project, and the audit lists them as `projectContextMismatch`.
-- **Audit.** `npm run audit-context` now reports `Project.studentYearMismatch` and `Marks/Request.projectContextMismatch` instead of the student-context mismatches.
+- **One student, several records.** A registration number may hold one record per school · programme · year. For example, CSE in 2026-27 and Mechanical in 2027-28, or two programmes in one year. The unique keys are `(regNo, school, program, academicYear)` and `(emailId, school, program, academicYear)`. An upload or create with an exact context match updates that record, and any other context adds a record. The records of a regNo are one person:
+  - An email address belongs to one regNo.
+  - A new record inherits the existing password and sends no welcome email.
+  - Password changes and resets (OTP included) reach every record.
+  - Name, email and phone edits are copied to every record.
+
+  Sign-in opens one record: current year first, then a record in an active team, then the newest. Lookups by regNo or email that match several records fail instead of guessing. Coordinators resolve the record in their own context, and admin requests pass the record's `school`, `program` and `academicYear` as query parameters. Team creation picks the record in the team's own programme. Two records of one person cannot share a team.
+- **Index migration.** Existing databases still hold the old unique `regNo_1_academicYear_1` and `emailId_1` indexes. Run `npm run migrate-student-identity` (dry run), then `npm run migrate-student-identity -- --apply`, once per environment after deploying.
+- **Audit.** `npm run audit-context` now reports `Project.studentYearMismatch`, `Marks/Request.projectContextMismatch` and `Student.emailAcrossRegistrations`, instead of the student-context and repeated-registration findings.
 
 ## Changes
 

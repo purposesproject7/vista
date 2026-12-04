@@ -13,6 +13,7 @@ import {
 } from "@heroicons/react/24/outline";
 import RubricEditor from "./RubricEditor";
 import ReviewEditor from "./ReviewEditor";
+import ProjectContinuationSettings from "./ProjectContinuationSettings";
 import { useToast } from "../../../../shared/hooks/useToast";
 import {
   getComponentLibrary,
@@ -140,8 +141,7 @@ const RubricSettings = ({
       updatedReviews.push(reviewData);
     }
 
-    await saveMarkingSchema(updatedReviews);
-    setShowReviewEditor(false);
+    if (await saveMarkingSchema(updatedReviews)) setShowReviewEditor(false);
   };
 
   const saveMarkingSchema = async (updatedReviews) => {
@@ -157,8 +157,9 @@ const RubricSettings = ({
       await createOrUpdateMarkingSchema(payload);
       showToast("Marking schema saved successfully", "success");
       await fetchMarkingSchema();
+      return true;
     } catch (error) {
-      showToast("Failed to save marking schema", "error");
+      showToast(error.response?.data?.message || "Failed to save marking schema", "error");
     } finally {
       setLoading(false);
     }
@@ -339,6 +340,15 @@ const RubricSettings = ({
         {/* MARKING SCHEMA VIEW */}
         {activeView === "schema" && (
           <div>
+            {selectedContext.academicYear && selectedContext.school && selectedContext.program && (
+              <ProjectContinuationSettings
+                key={JSON.stringify(selectedContext)}
+                context={selectedContext}
+                enabled={Boolean(markingSchema?.allowProjectContinuation)}
+                loading={loading}
+                onSettingsSaved={setMarkingSchema}
+              />
+            )}
             <div className="flex justify-between items-center mb-4">
               <div>
                 <h3 className="text-lg font-semibold text-gray-900">
@@ -406,6 +416,7 @@ const RubricSettings = ({
                           <Button
                             variant="secondary"
                             size="sm"
+                            aria-label={`Edit ${review.displayName}`}
                             onClick={() => handleEditReview(review, idx)}
                           >
                             <PencilIcon className="w-4 h-4" />

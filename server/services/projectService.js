@@ -6,10 +6,25 @@ import Student from "../models/studentSchema.js";
 import Faculty from "../models/facultySchema.js";
 import Panel from "../models/panelSchema.js";
 import ProgramConfig from "../models/programConfigSchema.js";
+import ReviewBestProject from "../models/reviewBestProjectSchema.js";
+import { applyBestProjectSelections } from "./bestProjectService.js";
 import { logger } from "../utils/logger.js";
 import { readMasterContext, canonicalContext, contextValue } from "../utils/academicContext.js";
 
 export class ProjectService {
+  static async assertProjectsCanMerge(projects) {
+    const ids = projects.map(project => project._id);
+    if (!ids.length) return;
+    const [continued, awarded] = await Promise.all([
+      Project.exists({ "continuation.fromProject": { $in: ids } }),
+      ReviewBestProject.exists({ project: { $in: ids } }),
+    ]);
+    if (continued || projects.some(project => project.continuation)) {
+      throw new Error("Projects linked across academic years cannot be merged because the original projects are used to reconstruct review history.");
+    }
+    if (awarded) throw new Error("Clear the review's Best Project selection before merging its winning project.");
+  }
+
   /**
    * Get projects with filters
    */
@@ -29,7 +44,7 @@ export class ProjectService {
     if (filters.guideFaculty) query.guideFaculty = filters.guideFaculty;
     if (filters.panel) query.panel = filters.panel;
 
-    return await Project.find(query)
+    const projects = await Project.find(query)
       .populate("students", "regNo name emailId")
       .populate("guideFaculty", "name employeeId emailId")
       .populate({
@@ -49,6 +64,7 @@ export class ProjectService {
         },
       })
       .lean();
+    return applyBestProjectSelections(projects);
   }
 
   /**
@@ -360,15 +376,27 @@ export class ProjectService {
   }
 
   /**
+   * Of one regNo's records in the team's year, the one to add to the team:
+   * the record in the team's own school/programme, else the only one.
+   */
+  static pickTeamMember(records, context) {
+    if (records.length <= 1) return records[0] || null;
+    const own = records.filter((r) => contextValue(r.school) === contextValue(context.school) && contextValue(r.program) === contextValue(context.program));
+    if (own.length === 1) return own[0];
+    throw new Error(`Student ${records[0].regNo} has several records in ${context.academicYear}; add them from the team's own programme or remove the extra record.`);
+  }
+
+  /**
    * Get projects by student ID (Reg No)
    */
   static async getProjectsByStudent(regNo) {
-    const student = await Student.findOne({ regNo });
-    if (!student) {
+    // Every record of this regNo, across schools, programmes and years
+    const students = await Student.find({ regNo }).select("_id").lean();
+    if (!students.length) {
       throw new Error(`Student with Reg No ${regNo} not found.`);
     }
 
-    return await Project.find({ students: student._id })
+    return await Project.find({ students: { $in: students.map((s) => s._id) } })
       .populate("students", "name regNo emailId")
       .populate("guideFaculty", "name employeeId")
       .populate("panel")
@@ -525,9 +553,12 @@ export class ProjectService {
     const facultyByEmpId = new Map(
       faculties.map((f) => [String(f.employeeId).trim(), f])
     );
-    const studentByRegNo = new Map(
-      students.map((s) => [s.regNo.toUpperCase(), s])
-    );
+    // A regNo may have several records in one year (one per programme)
+    const studentByRegNo = new Map();
+    for (const s of students) {
+      const key = s.regNo.toUpperCase();
+      studentByRegNo.set(key, [...(studentByRegNo.get(key) || []), s]);
+    }
 
     // Build a set of student _ids already in an active project, mapped to project name
     const studentIdToProjectName = new Map();
@@ -622,7 +653,7 @@ export class ProjectService {
             typeof studentData === "string" ? studentData : studentData?.regNo;
           if (!regNo) throw new Error("Invalid student data. Expected Reg No.");
 
-          const student = studentByRegNo.get(regNo.toUpperCase());
+          const student = ProjectService.pickTeamMember(studentByRegNo.get(regNo.toUpperCase()) || [], projectContext);
           if (!student) {
             throw new Error(`Student with Reg No ${regNo} not found.`);
           }
@@ -796,7 +827,10 @@ export class ProjectService {
       }
 
       // 1. Check if student exists
-      let student = await Student.findOne({ regNo, academicYear: projectAcademicYear });
+      let student = ProjectService.pickTeamMember(
+        await Student.find({ regNo, academicYear: projectAcademicYear }),
+        { school: projectSchool, program: projectProgram, academicYear: projectAcademicYear }
+      );
 
       // 2. If valid object provided and student not found, create them
       if (
@@ -904,6 +938,10 @@ export class ProjectService {
 
     if (!project) {
       throw new Error("Project not found.");
+    }
+
+    if (Object.keys(projectUpdates || {}).some(key => key === "continuation" || key.startsWith("continuation."))) {
+      throw new Error("Project continuation history can only be set when continuing a project.");
     }
 
     // ---------- Extract special update fields ----------
@@ -1351,39 +1389,6 @@ export class ProjectService {
   }
 
   /**
-   * Mark project as best project
-   */
-  static async markAsBestProject(projectId, markedBy) {
-    const project = await Project.findById(projectId);
-
-    if (!project) {
-      throw new Error("Project not found.");
-    }
-
-    project.isBestProject = !project.isBestProject;
-    project.history = project.history || [];
-    project.history.push({
-      action: project.isBestProject
-        ? "marked_as_best_project"
-        : "unmarked_as_best_project",
-      performedBy: markedBy,
-      performedAt: new Date(),
-    });
-
-    await project.save();
-
-    logger.info(
-      project.isBestProject ? "project_marked_best" : "project_unmarked_best",
-      {
-        projectId,
-        markedBy,
-      }
-    );
-
-    return project;
-  }
-
-  /**
    * Merge multiple projects into one new project
    */
   static async mergeProjects(studentIds, newName, facultyId, panelId = null) {
@@ -1456,6 +1461,8 @@ export class ProjectService {
         }
       }
     }
+
+    await this.assertProjectsCanMerge(sourceProjects);
 
     // 5. Create the new Merged Project
     // Use unique student IDs (input might have duplicates if UI bug, but Set handles it)

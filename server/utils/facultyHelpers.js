@@ -38,6 +38,13 @@ export function extractPrimaryContext(faculty) {
   return { school, program };
 }
 
+export function panelForReview(project, reviewType) {
+  const assignments = project.reviewPanels || [];
+  const override = assignments.find(item => item.reviewType === reviewType) ||
+    assignments.find(item => reviewNamesMatch(item.reviewType, reviewType));
+  return override ? override.panel : project.panel;
+}
+
 /**
  * Determine faculty type for a project (guide or panel)
  */
@@ -52,18 +59,20 @@ export async function getFacultyTypeForProject(facultyId, projectId, reviewType 
   );
   const isGuide = id(project.guideFaculty) === id(facultyId);
   let review;
+  let rubricId;
   if (reviewType) {
     const schema = await MarkingSchema.findOne({ school: project.school, program: project.program, academicYear: project.academicYear }).lean();
     if (schema) {
+      rubricId = schema._id;
       review = resolveReview(schema.reviews, reviewType);
       if (!review) throw new Error("Review is not configured for this project's academic context.");
       if (review.isActive === false) throw new Error("This review is inactive.");
     }
   }
   const canonicalReviewType = review?.reviewName || reviewType;
-  const override = canonicalReviewType && project.reviewPanels?.find(rp => reviewNamesMatch(rp.reviewType, canonicalReviewType));
   // A review-specific panel replaces the main panel for this review.
-  const isPanel = reviewType ? belongs(override ? override.panel : project.panel) :
+  const assignedPanel = reviewType ? panelForReview(project, canonicalReviewType) : project.panel;
+  const isPanel = reviewType ? belongs(assignedPanel) :
     belongs(project.panel) || project.reviewPanels?.some(rp => belongs(rp.panel));
   const allowedGuide = isGuide && (!review || ['guide', 'both'].includes(review.facultyType));
   const allowedPanel = isPanel && (!review || ['panel', 'both'].includes(review.facultyType));
@@ -72,7 +81,7 @@ export async function getFacultyTypeForProject(facultyId, projectId, reviewType 
   if ((facultyType === 'guide' && !allowedGuide) || (facultyType === 'panel' && !allowedPanel) || !facultyType) {
     throw new Error("You are not assigned to evaluate this review in the selected role.");
   }
-  return { facultyType, project, review, reviewType: canonicalReviewType };
+  return { facultyType, project, review, rubricId, reviewType: canonicalReviewType, assignedPanel };
 }
 
 /**

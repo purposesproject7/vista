@@ -1,3 +1,5 @@
+import ProjectReviewOptions from "./ProjectReviewOptions";
+import { hasProjectReviewOptions } from "../../../shared/utils/facultyReviewState";
 import React, { useState } from 'react';
 import Modal from '../../../shared/components/Modal';
 import Button from '../../../shared/components/Button';
@@ -9,6 +11,7 @@ import { findPPTApproval } from '../../../shared/utils/reviewHelpers';
 
 const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
   const [requestTeam, setRequestTeam] = useState(null);
+  const [detailsTeam, setDetailsTeam] = useState(null);
   const [toast, setToast] = useState(null);
 
   const formatReviewDateTime = (value) => {
@@ -30,21 +33,11 @@ const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
   const totalTeams = review.teams?.length || 0;
   const isExpired = isDeadlinePassed(review.endDate);
 
-  const handleRequestConfirm = (reason) => {
-    // In a real app, this would send an API request
-    setToast({ type: 'success', message: `Request sent for ${requestTeam.name}` });
-
-    // Optimistically update local state for demo purposes (if parent doesn't update)
-    requestTeam.requestStatus = 'pending';
-
-    setRequestTeam(null);
-  };
-
   return (
     <>
       <Modal
-        isOpen={isOpen}
-        onClose={onClose}
+        isOpen={isOpen && !detailsTeam}
+        onClose={() => { setDetailsTeam(null); onClose(); }}
         size="lg"
         title={review.name}
       >
@@ -144,39 +137,14 @@ const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
                         <div className="text-sm text-gray-500 line-clamp-2 break-words mt-1">{team.projectTitle}</div>
                       )}
 
-                      <div className="flex items-center gap-3 mt-1 flex-wrap">
-                        <div className="text-[11px] text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 font-medium">
-                          Panel: {team.panelName}
-                        </div>
-                        {team.venue && team.role !== 'guide' && (
-                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                            <MapPinIcon className="w-3 h-3" /> {team.venue}
-                          </div>
-                        )}
-                        {formatReviewDateTime(team.reviewDateTime) && (
-                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                            <ClockIcon className="w-3 h-3" /> {formatReviewDateTime(team.reviewDateTime)}
-                          </div>
-                        )}
-                        <div className="text-[11px] text-gray-400">
-                          {team.students?.length} member{team.students?.length !== 1 ? 's' : ''}
-                        </div>
-                        {team.sdgGoal && (
-                          <div className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-medium flex gap-1 title={team.sdgGoal}">
-                            SDG: {team.sdgGoal.length > 20 ? team.sdgGoal.substring(0, 17) + '...' : team.sdgGoal}
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Display marks if entered */}
-                      {/* Display students list (Always show members) */}
-                      {team.students && (
-                        <div className="mt-3 grid grid-cols-1 gap-1 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                      {team.students?.length > 0 && (
+                        <div className="my-2 grid grid-cols-1 gap-1 bg-slate-50 p-2 rounded-lg border border-slate-100">
                           {team.students.map(s => (
                             <div key={s.student_id} className="flex items-center justify-between text-xs">
                               <span className="font-medium text-slate-600 flex items-center gap-1.5">
                                 <span className="w-1.5 h-1.5 rounded-full bg-slate-300"></span>
                                 {s.student_name}
+                                {s.roll_no && <span className="text-slate-500">({s.roll_no})</span>}
                               </span>
                               {s.existingMeta?.pat || s.isGuidePAT ? (
                                 <span className="text-orange-600 bg-orange-50 px-1.5 py-0.5 rounded-md border border-orange-100 font-bold text-[10px] uppercase">
@@ -197,40 +165,76 @@ const TeamsModal = ({ isOpen, onClose, review, onEnterMarks }) => {
                           ))}
                         </div>
                       )}
+
+                      <div className="flex items-center gap-3 mt-1 flex-wrap">
+                        <div className="text-[11px] text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 font-medium">
+                          Panel: {team.panelName}
+                        </div>
+                        {team.venue && team.role !== 'guide' && (
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                            <MapPinIcon className="w-3 h-3" /> {team.venue}
+                          </div>
+                        )}
+                        {formatReviewDateTime(team.reviewDateTime) && (
+                          <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                            <ClockIcon className="w-3 h-3" /> {formatReviewDateTime(team.reviewDateTime)}
+                          </div>
+                        )}
+
+                        {team.sdgGoal && (
+                          <div className="text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200 px-1.5 py-0.5 rounded font-medium flex gap-1 title={team.sdgGoal}">
+                            SDG: {team.sdgGoal.length > 20 ? team.sdgGoal.substring(0, 17) + '...' : team.sdgGoal}
+                          </div>
+                        )}
+                      </div>
+
                     </div>
                   </div>
 
-                  <Button
-                    size="sm"
-                    variant={
-                      isPending ? 'secondary' :
-                        isBlockedByPPT ? 'secondary' :
-                          effectivelyLocked ? 'secondary' :
-                            (team.marksEntered ? 'secondary' : 'primary')
-                    }
-                    className={
-                      isPending ? 'text-yellow-700 border-yellow-200 bg-yellow-50 opacity-100 cursor-not-allowed' :
-                        isBlockedByPPT ? 'text-orange-700 border-orange-200 bg-orange-50 opacity-100 cursor-not-allowed' :
-                          effectivelyLocked ? 'text-orange-600 border-orange-200 hover:bg-orange-50' : ''
-                    }
-                    disabled={isPending || isBlockedByPPT}
-                    title={isBlockedByPPT ? 'Guide must approve PPT first' : ''}
-                    onClick={() => {
-                      if (!isPending && !isBlockedByPPT) {
-                        effectivelyLocked ? setRequestTeam(team) : onEnterMarks(team);
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    <Button
+                      size="sm"
+                      variant={
+                        isPending ? 'secondary' :
+                          isBlockedByPPT ? 'secondary' :
+                            effectivelyLocked ? 'secondary' :
+                              (team.marksEntered ? 'secondary' : 'primary')
                       }
-                    }}
-                  >
-                    {isPending ? 'Request Pending' :
-                      isBlockedByPPT ? 'PPT Pending' :
-                        (effectivelyLocked ? 'Request Edit' : (team.marksEntered ? 'Edit Marks' : 'Enter Marks'))}
-                  </Button>
+                      className={
+                        isPending ? 'text-yellow-700 border-yellow-200 bg-yellow-50 opacity-100 cursor-not-allowed' :
+                          isBlockedByPPT ? 'text-orange-700 border-orange-200 bg-orange-50 opacity-100 cursor-not-allowed' :
+                            effectivelyLocked ? 'text-orange-600 border-orange-200 hover:bg-orange-50' : ''
+                      }
+                      disabled={isPending || isBlockedByPPT}
+                      title={isBlockedByPPT ? 'Guide must approve PPT first' : ''}
+                      onClick={() => {
+                        if (!isPending && !isBlockedByPPT) {
+                          effectivelyLocked ? setRequestTeam(team) : onEnterMarks(team);
+                        }
+                      }}
+                    >
+                      {isPending ? 'Request Pending' :
+                        isBlockedByPPT ? 'PPT Pending' :
+                          (effectivelyLocked ? 'Request Edit' : (team.marksEntered ? 'Edit Marks' : 'Enter Marks'))}
+                    </Button>
+                    {hasProjectReviewOptions(review, team) && (
+                      <Button size="sm" variant="secondary" onClick={() => setDetailsTeam(team)}>
+                        Review Details
+                      </Button>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
         </div >
       </Modal >
+
+      {detailsTeam && (
+        <Modal isOpen onClose={() => setDetailsTeam(null)} size="lg" title={detailsTeam.name}>
+          <ProjectReviewOptions key={detailsTeam.id} review={review} team={detailsTeam} />
+        </Modal>
+      )}
 
       {requestTeam && (
         <RequestEditModal

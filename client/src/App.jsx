@@ -17,6 +17,7 @@ import AdminManagement from "./features/admin/pages/AdminManagement";
 import ProjectManagement from "./features/admin/pages/ProjectManagement";
 import PanelManagementLanding from "./features/admin/pages/PanelManagementLanding";
 import AdminReports from "./features/admin/pages/AdminReports";
+import MarksStatus from "./features/admin/pages/MarksStatus";
 import AdminSettings from "./features/admin/pages/AdminSettings";
 import RequestManagement from "./features/admin/pages/RequestManagement";
 import AdminBroadcasts from "./features/admin/pages/AdminBroadcasts";
@@ -256,6 +257,14 @@ function AppRoutes() {
                   element={
                     <ProtectedRoute allowedRoles={["admin"]}>
                       <AdminReports />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="marks-status"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <MarksStatus />
                     </ProtectedRoute>
                   }
                 />

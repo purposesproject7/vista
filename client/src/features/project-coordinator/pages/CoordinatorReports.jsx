@@ -17,12 +17,14 @@ import {
 } from '@heroicons/react/24/outline';
 import { useToast } from '../../../shared/hooks/useToast';
 import * as XLSX from 'xlsx';
+import { buildReportWorkbook, downloadReportArchive } from '../../../shared/utils/reportExport';
 import coordinatorApi from '../services/coordinatorApi';
-import { useCoordinatorContext } from '../context/CoordinatorContext';
+import { useCoordinatorScope } from '../context/CoordinatorContext';
 
 const CoordinatorReports = () => {
     const [selectedReport, setSelectedReport] = useState(null);
-    const { academicContext } = useCoordinatorContext();
+    const [zipProgress, setZipProgress] = useState(null);
+    const scope = useCoordinatorScope();
     const { showToast } = useToast();
 
     const [filters, setFilters] = useState({
@@ -71,17 +73,25 @@ const CoordinatorReports = () => {
         };
 
         fetchConfig();
-    }, []);
+    }, [showToast]);
 
     const reportTypes = [
         {
             id: 'master-report',
             name: 'Master Report (All Data)',
-            description: 'Export complete database - all students, faculty, projects, and marks (TO BE COMPLETED)',
+            description: 'Export complete database - all students, faculty, projects, and marks',
             icon: TableCellsIcon,
             filters: [],
             color: 'indigo',
             isMaster: true
+        },
+        {
+            id: 'best-projects',
+            name: 'Best Projects',
+            description: 'Download the projects selected for department and review awards.',
+            icon: AcademicCapIcon,
+            filters: [],
+            color: 'indigo'
         },
         {
             id: 'student-marks-range',
@@ -94,7 +104,7 @@ const CoordinatorReports = () => {
         {
             id: 'panel-marks-entry',
             name: 'Panel Marks Entry Status',
-            description: 'Report on panels and how many students they have entered marks for',
+            description: 'Expected project evaluations count each panel member per assigned project and review. Expected mark submissions count each panel member per student and review.',
             icon: ClipboardDocumentCheckIcon,
             filters: ['panelId'],
             color: 'green'
@@ -196,7 +206,7 @@ const CoordinatorReports = () => {
             showToast(`Generating ${report.name}...`, 'loading');
 
             // Fetch data from backend
-            const response = await coordinatorApi.fetchReportData(selectedReport, filters);
+            const response = await coordinatorApi.fetchReportData(selectedReport, { ...filters, ...scope });
 
             if (!response.success || !response.data) {
                 throw new Error(response.message || 'No data received');
@@ -208,39 +218,10 @@ const CoordinatorReports = () => {
                 return;
             }
 
-            // Handle Excel Generation
-            const wb = XLSX.utils.book_new();
-
-            const appendSheet = (sheetName, data) => {
-                let worksheet;
-                if (Array.isArray(data)) {
-                    worksheet = data.length
-                        ? XLSX.utils.json_to_sheet(data)
-                        : XLSX.utils.aoa_to_sheet([['No records found']]);
-                } else if (data && typeof data === 'object' && Object.keys(data).length > 0) {
-                    worksheet = XLSX.utils.json_to_sheet([data]);
-                } else {
-                    worksheet = XLSX.utils.aoa_to_sheet([['No records found']]);
-                }
-                XLSX.utils.book_append_sheet(wb, worksheet, sheetName);
-            };
-
-            if (report.isMaster) {
-                appendSheet('Students', reportData.students);
-                appendSheet('Faculty', reportData.faculty);
-                appendSheet('Projects', reportData.projects);
-                appendSheet('Marks', reportData.marks);
-                appendSheet('Panels', reportData.panels);
-            } else {
-                if (Array.isArray(reportData)) {
-                    appendSheet('Report Data', reportData);
-                } else {
-                    appendSheet('Data', reportData);
-                }
-            }
+            const wb = buildReportWorkbook(selectedReport, reportData);
 
             // Download File
-            const fileName = `${selectedReport}_${profile?.program || 'SUT'}_${getFormattedDate()}.xlsx`;
+            const fileName = `${selectedReport}_${scope.program || 'coordinator'}_${getFormattedDate()}.xlsx`;
             XLSX.writeFile(wb, fileName);
 
             showToast('Report generated successfully!', 'success');
@@ -248,6 +229,20 @@ const CoordinatorReports = () => {
         } catch (error) {
             console.error("Report Generation Error:", error);
             showToast(error.message || 'Error generating report', 'error');
+        }
+    };
+
+    const handleDownloadAll = async () => {
+        try {
+            setZipProgress('Preparing reports…');
+            await downloadReportArchive(reportTypes, coordinatorApi.fetchReportData, scope, (current, total) => {
+                setZipProgress(`Preparing report ${current} of ${total}…`);
+            });
+            showToast('Reports ZIP downloaded', 'success');
+        } catch (error) {
+            showToast(error.message, 'error');
+        } finally {
+            setZipProgress(null);
         }
     };
 
@@ -259,13 +254,17 @@ const CoordinatorReports = () => {
             <CoordinatorTabs />
 
             <div className="max-w-7xl mx-auto px-4 py-6">
-                <div className="mb-6 flex justify-between items-center">
+                <div className="mb-6 flex flex-wrap justify-between items-center gap-3">
                     <div>
                         <h1 className="text-2xl font-bold text-gray-900">Reports & Analytics</h1>
                         <p className='text-sm text-gray-500'>
-                            {profile ? `${profile.school} • ${profile.program} • ${profile.academicYear}` : 'Loading context...'}
+                            {profile ? `${scope.school} • ${scope.program} • ${scope.academicYear}` : 'Loading context...'}
                         </p>
                     </div>
+                    <Button onClick={handleDownloadAll} disabled={!profile || loadingConfig || Boolean(zipProgress)}>
+                        <DocumentArrowDownIcon className="mr-2 h-5 w-5" />
+                        {zipProgress || "Download All Reports (ZIP)"}
+                    </Button>
                 </div>
 
                 {/* Report Types */}

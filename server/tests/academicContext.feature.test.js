@@ -147,9 +147,9 @@ test('duplicate review IDs and invalid review dates fail validation', () => {
   assert.ok(MarkingSchemaService.validateMarkingSchema({ ...ctx, reviews: [review, review] }).some(e => e.includes('duplicate')));
   assert.ok(MarkingSchemaService.validateMarkingSchema({ ...ctx, reviews: [{ ...review, deadline: { from: 'invalid', to: 'invalid' } }] }).some(e => e.includes('deadline')));
 });
-test('repeated registration numbers require years and self APIs use authenticated identity', async () => {
+test('repeated registration numbers require context and self APIs use authenticated identity', async () => {
   await Student.create({ ...ctx, academicYear: otherYear, regNo: student.regNo, name: 'Prior Student', emailId: 'prior@vitstudent.ac.in', password });
-  await assert.rejects(StudentService.getStudentByRegNo(student.regNo), /multiple academic years/);
+  await assert.rejects(StudentService.getStudentByRegNo(student.regNo), { name: 'AcademicContextError', statusCode: 409 });
   assert.equal((await StudentService.getStudentByRegNo(student.regNo, otherYear)).name, 'Prior Student');
   const res = await call('student', 'GET', '/student/project/' + student.regNo); assert.equal(res.status, 200, res.body.message); assert.equal(res.body.data.name, team.name);
 });
@@ -252,7 +252,7 @@ test('ordinary student edits cannot move one member into another year', async ()
   await assert.rejects(current.save(), /academic year must match the active project/);
 });
 test('project writes reject other-year members and foreign-context panels', async () => {
-  const prior = await Student.create({ ...ctx, academicYear: otherYear, name: 'Prior', regNo: 'PRIOR_YEAR', emailId: 'prior@vitstudent.ac.in', password });
+  const prior = await Student.create({ ...ctx, academicYear: otherYear, name: 'Prior', regNo: 'PRIOR_YEAR', emailId: 'prior-year@vitstudent.ac.in', password });
   await assert.rejects(Project.create({ ...ctx, name: 'Invalid Team', students: [prior._id], guideFaculty: guide._id, type: 'software', teamSize: 1 }), /same academic year/);
   const priorPanel = await Panel.findOne({ panelName: 'Prior Panel' });
   const current = await Project.findById(team._id); current.panel = priorPanel._id;
@@ -307,4 +307,47 @@ test('faculty context options follow the teams, not the faculty department', () 
   assert.deepEqual(guide.resolved, { school: 'SCOPE', program: 'B.Tech CSE', year: ctx.academicYear });
   assert.equal(guide.schools.length, 1);
   assert.deepEqual(facultyContextOptions([], schools, {}).resolved, { school: '', program: '', year: '' });
+});
+
+test('one regNo can hold records in other years and programmes as one person', async () => {
+  const { StudentService: Students } = await import('../services/studentService.js');
+  const bcrypt = (await import('bcryptjs')).default;
+  const base = { name: 'Multi', regNo: 'MULTI', emailId: 'multi@vitstudent.ac.in', password };
+  const first = await Student.create({ ...ctx, ...base, academicYear: otherYear });
+  // Next year in the same programme, and a second programme in the current year
+  const next = await Student.create({ ...ctx, ...base, password: 'ignored' });
+  const cse = await Student.create({ ...ctx, ...base, program: 'B.Tech CSE', password: 'ignored' });
+  assert.equal(next.password, first.password, 'a new record keeps the existing password');
+  assert.ok(next.$locals.linkedRecord);
+
+  // The same full context twice is still a duplicate
+  await assert.rejects(Student.create({ ...ctx, ...base }), /duplicate key|E11000/);
+  // An email belongs to one registration number
+  await assert.rejects(Student.create({ ...ctx, ...base, regNo: 'IMPOSTOR', program: 'IDP' }), /already belongs/);
+
+  // Lookups need enough context to pick one record
+  await assert.rejects(Students.getStudentByRegNo('MULTI', ctx.academicYear), /multiple academic contexts/);
+  assert.equal(String((await Students.getStudentByRegNo('MULTI', { ...ctx, program: 'B.Tech CSE' }))._id), String(cse._id));
+  assert.equal(String((await Students.getStudentByRegNo('MULTI', otherYear))._id), String(first._id));
+
+  // Sign-in picks a current-year record; a password change reaches every record
+  assert.equal((await Student.findAccount('MULTI@vitstudent.ac.in')).academicYear, ctx.academicYear);
+  const account = await Student.findById(first._id); account.password = await bcrypt.hash('changed-pass', 10); await account.save();
+  for (const id of [next._id, cse._id]) assert.ok(await bcrypt.compare('changed-pass', (await Student.findById(id)).password));
+
+  // Two records of one person cannot share a team
+  await assert.rejects(Project.create({ ...ctx, name: 'Twice', students: [next._id, cse._id], guideFaculty: guide._id, type: 'software', teamSize: 2 }), /occur twice/);
+});
+
+test('uploads add a record for a new context instead of moving the student', async () => {
+  const { StudentService: Students } = await import('../services/studentService.js');
+  const target = { ...ctx, program: 'IDP' };
+  await MarkingSchema.create({ ...target, reviews: [] });
+  const row = { regNo: 'UPLOADED', name: 'Uploaded', emailId: 'uploaded@vitstudent.ac.in' };
+  assert.equal((await Students.uploadStudents([row], ctx.academicYear, ctx.school, ctx.program, guide._id)).created, 1);
+  const again = await Students.uploadStudents([row], ctx.academicYear, ctx.school, target.program, guide._id);
+  assert.equal(again.created, 1, JSON.stringify(again.details));
+  const records = await Student.find({ regNo: 'UPLOADED' }).sort({ program: 1 });
+  assert.deepEqual(records.map(r => r.program), [ctx.program, target.program]);
+  assert.equal((await Students.uploadStudents([{ ...row, name: 'Renamed' }], ctx.academicYear, ctx.school, target.program, guide._id)).updated, 1);
 });

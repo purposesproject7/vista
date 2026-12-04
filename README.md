@@ -81,12 +81,28 @@ you set. Student accounts sign in with their `@vitstudent.ac.in` address.
 | `PORT`, `HOST` | Where the API listens (default `5000`, `0.0.0.0`). |
 | `NODE_ENV` | `production` enables rate limiting and production logging. |
 | `ALLOWED_ORIGINS`, `FRONTEND_URL` | CORS origins and the link used in emails. |
-| `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Gmail address and a Google **app password** (not the account password). |
+| `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | Mail account credentials and optional sender override. Gmail uses a Google app password. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_REQUIRE_TLS` | Optional SMTP relay. Use port 465 with `SMTP_SECURE=true` for implicit TLS, or port 587 with `SMTP_REQUIRE_TLS=true` for STARTTLS. |
+| `REVIEW_REMINDERS_ENABLED`, `REVIEW_REMINDER_LEAD_MINUTES` | Automatic reminders are enabled when mail is configured. Set `false` to turn them off. The default lead time is 1,440 minutes (24 hours). |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`, `ADMIN_EMPLOYEE_ID`, `ADMIN_SCHOOL`, `ADMIN_DEPARTMENT` | The sudo admin account. `ADMIN_EMPLOYEE_ID` is what makes an admin the sudo admin. |
 | `EMBEDDING_MODEL` | Optional. Changing it requires re-embedding (see below). |
 | `SIMILARITY_FLAG_THRESHOLD`, `SIMILARITY_REJECT_THRESHOLD`, `SIMILARITY_REFERENCE_FLAG_THRESHOLD` | Optional overrides for the duplicate-check thresholds (75 / 93 / 70). |
 
 The client needs only `VITE_API_BASE_URL` (`/api` in every environment; see `client/.env.*`).
+
+### Faculty email
+
+VISTA uses [Nodemailer](https://nodemailer.com/smtp) for both automatic review reminders and the alerts sent from Admin → Marks Status. The Node.js server checks assignments every minute. Panel reminders use the scheduled panel slot when available. Guide reminders and panel reminders without a slot use the review window opening. MongoDB records sent reminders so routine restarts and multiple server processes do not resend them.
+
+You can run the scheduler on your VISTA server and send through your institution's SMTP relay, a self-hosted relay such as Postfix, Gmail, or a hosted SMTP provider. A paid service is optional. For a relay on the same VM, set `SMTP_HOST=127.0.0.1`, the relay's port and `EMAIL_FROM`. Leave `EMAIL_USER` and `EMAIL_PASS` empty if the relay accepts mail from the VISTA server without authentication. For a hosted or institutional relay, use the host, port, TLS and credentials specified by that relay. On the systemd deployment, put these values in `/etc/vista/deploy.conf` so the provisioning scripts retain them. Restart the VISTA service after applying the configuration.
+
+## Multi-year project reviews
+
+In **Rubrics**, select the school, programme and academic year. The first year uses the regular project creation and panel assignment flow. In each later year, enrol the returning students in their home programmes, create the new panel, and turn on **Allow project continuation**. Under **Continue a project**, select the earlier project and the new panel. The existing guide is kept by default, and you can select a replacement. The same screen lists the projects carried into the selected year. Continuation can be enabled for years that have zero reviews.
+
+Configure as many reviews as the year needs. For a panel or combined review, turn on **Show previous panel marks** to let the assigned panel read submitted scores from linked years in **Enter Marks** and **Review Details**. Those scores do not contribute to the current review's total. Turn on **Enable Best Project for this review** to let its assigned evaluators select one winner for that review. **Reports → Best Projects** exports both review awards and department awards to Excel.
+
+Each continuation stores IDs for the earlier project, student enrolments, guide and panel assignments. Historical scores are read from the original marks records. New panel marks retain the panel ID at submission. Older scores use the panel assignment recorded at continuation when available. Linked projects are protected from team merges that would break their history.
 
 ## Tests
 
