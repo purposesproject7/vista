@@ -28,7 +28,7 @@ const ProjectEditModal = ({ isOpen, onClose, project, onProjectUpdated }) => {
                 description: project.description || '',
                 guideFacultyEmpId: project.guideFaculty?.employeeId || '',
                 specialization: project.specialization || '',
-                type: project.type || 'Capstone Project'
+                type: project.type || 'software'
             });
             setStudents(project.students || []);
             setRemovedStudents([]);
