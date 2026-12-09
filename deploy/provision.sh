@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # provision.sh — bare-metal (no Docker) provisioning for VISTA
-#   Ubuntu 22.04 / 24.04, run as root:  sudo ./deploy/provision.sh
+#   Ubuntu 22.04 / 24.04, run as root:  sudo ./deploy/provision.sh [--branch <name>]
 #
 # Installs + configures: Node 20 + pm2, MongoDB 8 (localhost-only, auth on,
 # single-node replica set), nginx (TLS from /etc/certs), ufw, Wazuh agent,
@@ -15,12 +15,22 @@ set -euo pipefail
 
 CONF=/etc/vista/deploy.conf
 SECRETS=/etc/vista/secrets.env
-REPO_URL="${REPO_URL:-https://github.com/purposesproject7/vista.git}"
-APP_DIR="${APP_DIR:-/opt/vista}"
-BRANCH="${BRANCH:-}"          # empty = keep the branch $APP_DIR is already on
+# Deploy the checkout this script lives in — no separate clone.
+APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
+# Branch to deploy: --branch <name>, BRANCH=<name>, or asked at the pull step
+# (Enter keeps the branch $APP_DIR is already on).
+BRANCH="${BRANCH:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -b|--branch) BRANCH="${2:?--branch needs a name}"; shift 2 ;;
+    *) echo "unknown option: $1 (usage: $0 [--branch <name>])" >&2; exit 2 ;;
+  esac
+done
 WEB_ROOT=/var/www/vista
 BACKUP_DIR=/var/backups/vista
-RUN_USER="${RUN_USER:-vista}"
+# The API runs as whoever owns the checkout, so their git pulls keep working.
+RUN_USER="${RUN_USER:-$(stat -c %U "$APP_DIR")}"
+RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 
 STEP="startup"
 c()  { STEP="$*"; echo -e "\033[0;36m[*]\033[0m $*"; }
@@ -613,23 +623,18 @@ fi
 # ---------------------------------------------------------------------------
 # 5. Application code, .env, build
 # ---------------------------------------------------------------------------
-if [ -d "$APP_DIR/.git" ]; then
-  # Stay on whatever branch the checkout is already on unless BRANCH was set
-  # explicitly — otherwise a clone made with -b <branch> silently gets moved.
-  TARGET_BRANCH="${BRANCH:-$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)}"
-  c "updating $APP_DIR (branch $TARGET_BRANCH)"
-  git -C "$APP_DIR" fetch --all -q
-  # client/.env.production is tracked. An earlier version of this script wrote
-  # to it, which leaves the tree dirty and makes checkout refuse. Put it back;
-  # deployment overrides now go in the gitignored .env.production.local.
-  git -C "$APP_DIR" checkout -q -- client/.env.production 2>/dev/null || true
-  git -C "$APP_DIR" checkout -q "$TARGET_BRANCH"
-  git -C "$APP_DIR" pull -q --ff-only
-else
-  TARGET_BRANCH="${BRANCH:-main}"
-  c "cloning into $APP_DIR (branch $TARGET_BRANCH)"
-  git clone -q -b "$TARGET_BRANCH" "$REPO_URL" "$APP_DIR"
-fi
+[ -d "$APP_DIR/.git" ] || die "$APP_DIR is not a git checkout — clone the repo and run deploy/provision.sh from it"
+# git as the checkout's owner: as root it refuses ("dubious ownership") and
+# would leave root-owned files the owner can't pull over.
+GIT="sudo -u $RUN_USER git -C $APP_DIR"
+chown -R "$RUN_USER":"$RUN_USER" "$APP_DIR"   # undo root-owned files from older runs
+TARGET_BRANCH="${BRANCH:-$($GIT rev-parse --abbrev-ref HEAD)}"
+c "pulling $APP_DIR (branch $TARGET_BRANCH)"
+# client/.env.production is tracked; an earlier version of this script wrote to
+# it. Put it back so checkout/pull don't refuse.
+$GIT checkout -q -- client/.env.production 2>/dev/null || true
+$GIT checkout -q "$TARGET_BRANCH"
+$GIT pull -q --ff-only
 
 c "writing $APP_DIR/server/.env"
 umask 077
@@ -709,7 +714,7 @@ ln -s "$MODEL_CACHE" "$TF_CACHE"
 # Downloads the model on first run, then embeds every project that has an
 # abstract but no embedding yet (idempotent). Not fatal: without it the API
 # still runs; submissions just aren't compared against older projects.
-sudo -u "$RUN_USER" HOME="/home/$RUN_USER" bash -c "cd '$APP_DIR/server' && node scripts/backfillEmbeddings.js" \
+sudo -u "$RUN_USER" HOME="$RUN_HOME" bash -c "cd '$APP_DIR/server' && node scripts/backfillEmbeddings.js" \
   && ok "model cached in $MODEL_CACHE; existing projects embedded" \
   || echo "  -> embedding backfill FAILED (model download blocked?). Re-run: sudo -u $RUN_USER bash -c 'cd $APP_DIR/server && node scripts/backfillEmbeddings.js'"
 
@@ -890,7 +895,7 @@ sleep 3
 curl -fsS http://127.0.0.1:5000/health >/dev/null \
   && ok "API /health 200" || { echo "    API health FAILED — check: pm2 logs vista-api"; fail=1; }
 [ -s "$WEB_ROOT/index.html" ] && ok "client build present in $WEB_ROOT" || { echo "    client build MISSING"; fail=1; }
-sudo -u "$RUN_USER" HOME="/home/$RUN_USER" bash -c "cd '$APP_DIR/server' && node scripts/similarityCheck.js" >/dev/null 2>&1 \
+sudo -u "$RUN_USER" HOME="$RUN_HOME" bash -c "cd '$APP_DIR/server' && node scripts/similarityCheck.js" >/dev/null 2>&1 \
   && ok "duplicate-project check: model loads and scores sample abstracts correctly" \
   || { echo "    similarity check FAILED — run: cd $APP_DIR/server && node scripts/similarityCheck.js"; fail=1; }
 ufw status | grep -q "Status: active" && ok "ufw active" || { echo "    ufw not active"; fail=1; }
