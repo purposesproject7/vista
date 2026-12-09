@@ -56,7 +56,7 @@ const ProjectUploadTab = () => {
                     name: project.name,
                     guideFacultyEmpId: project.guideFacultyEmpId,
                     teamMembers: teamMembersArray,
-                    type: project.type || 'Capstone Project',
+                    type: project.type || 'software',
                     specialization: project.specialization || '',
                     school: filters.school,
                     department: filters.department || filters.program, // PC context usually has program
@@ -122,7 +122,7 @@ const ProjectUploadTab = () => {
                 name: formData.name,
                 guideFacultyEmpId: formData.guideFacultyEmpId,
                 teamMembers: teamMembersArray,
-                type: formData.type || 'Capstone Project',
+                type: formData.type || 'software',
                 specialization: formData.specialization || '',
                 school: filters.school,
                 department: filters.department || filters.program,

@@ -146,6 +146,7 @@ const projectSchema = new mongoose.Schema(
       type: String,
       required: true,
       enum: ["hardware", "software"],
+      default: "software",
       lowercase: true,
       trim: true,
     },

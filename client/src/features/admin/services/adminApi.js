@@ -787,7 +787,7 @@ export const createProject = async (projectData, options = {}) => {
       students: projectData.teamMembers || [],
       guideFacultyEmpId: projectData.guideFacultyEmpId,
       specialization: projectData.specialization || "",
-      type: projectData.type || "Capstone Project",
+      type: projectData.type || "software",
       school: projectData.school,
       program: projectData.programme || projectData.department, // Map programme to program for backend
       department: projectData.programme || projectData.department, // Keep for robustness
@@ -829,7 +829,7 @@ export const bulkCreateProjects = async (projectsList, options = {}) => {
         students,
         guideFacultyEmpId: project.guideFacultyEmpId.trim(),
         specialization: project.specialization?.trim() || "",
-        type: project.type?.trim() || "Capstone Project",
+        type: project.type?.trim() || "software",
         school: project.school,
         program: project.programme || project.department || "", // for backend
         department: project.department || project.programme || "", // keep separate
