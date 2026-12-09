@@ -16,7 +16,7 @@ export async function getProjectReviewOptions(req, res) {
   const showHistory = assignment.facultyType === "panel" && assignment.review.showPreviousPanelMarks;
   const bestProjectEnabled = Boolean(assignment.review.bestProjectEnabled);
   const [history, winner] = await Promise.all([
-    showHistory ? previousPanelMarks(assignment.project) : null,
+    showHistory ? previousPanelMarks(assignment.project, assignment.reviewType) : null,
     bestProjectEnabled ? ReviewBestProject.findOne(awardKey(assignment)).select("project").lean() : null,
   ]);
   res.json({ success: true, data: {

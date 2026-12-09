@@ -12,6 +12,7 @@ const eligiblePanel = { isActive: { $ne: false }, $or: [{ "facultyEmployeeIds.0"
 const reject = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const id = item => String(item?._id || item);
 const termOrder = ["fall", "winter", "spring", "summer"];
+const MAX_IMPORT_ROWS = 250;
 
 function earlierYear(source, target) {
   if (contextValue(source) === contextValue(target)) return false;
@@ -36,7 +37,7 @@ async function resolveContext(input) {
 async function continuationContext(input) {
   const context = await resolveContext(input);
   const schema = await MarkingSchema.findOne(context.target).select("allowProjectContinuation").lean();
-  if (!schema?.allowProjectContinuation) throw reject("Enable project continuation in the target year's rubric settings.", 409);
+  if (!schema?.allowProjectContinuation) throw reject("Enable project continuation for the target academic year first.", 409);
   return context;
 }
 
@@ -53,7 +54,10 @@ export async function saveContinuationSetting(input) {
 }
 
 export async function continuationOptions(input) {
-  const { target, master } = await continuationContext(input);
+  const { target, master } = await resolveContext(input);
+  const schema = await MarkingSchema.findOne(target).select("allowProjectContinuation").lean();
+  const enabled = Boolean(schema?.allowProjectContinuation);
+  if (!enabled) return { enabled, projects: [], panels: [], guides: [], continuedProjects: [] };
   const department = { school: target.school, program: target.program };
   const years = (master.academicYears || []).map(year => year.year).filter(year => earlierYear(year, target.academicYear));
   const [projects, panels, guides, continuedProjects] = await Promise.all([
@@ -72,7 +76,7 @@ export async function continuationOptions(input) {
   const links = await Project.find({ "continuation.fromProject": { $in: projects.map(project => project._id) } })
     .select("continuation.fromProject").lean();
   const continued = new Set(links.map(link => id(link.continuation.fromProject)));
-  return { projects: projects.filter(project => !continued.has(id(project))), panels, guides, continuedProjects };
+  return { enabled, projects: projects.filter(project => !continued.has(id(project))), panels, guides, continuedProjects };
 }
 
 async function resolveTeam(source, target, master) {
@@ -106,8 +110,7 @@ async function resolveTeam(source, target, master) {
   return links;
 }
 
-export async function continueProject(input, actorId) {
-  const { target, master } = await continuationContext(input);
+async function prepareContinuation(input, { target, master }, reservations) {
   const { sourceProjectId, panelId, guideId } = input;
   if (![sourceProjectId, panelId, ...(guideId ? [guideId] : [])].every(value => mongoose.isObjectIdOrHexString(value))) {
     throw reject("Select a source project, a target-year panel and an optional replacement guide.");
@@ -120,11 +123,12 @@ export async function continueProject(input, actorId) {
     throw reject("Select a project from an earlier year of this programme.");
   }
   if (existing) throw reject("This project already has a continuation.", 409);
+  if (reservations?.projects.has(id(source))) throw reject("This project is already listed in an earlier ready row.", 409);
 
   const [guide, panel, students, config] = await Promise.all([
     Faculty.findOne({ _id: guideId || source.guideFaculty, isActive: { $ne: false },
-      ...(guideId && id(guideId) !== id(source.guideFaculty) && { school: target.school, role: "faculty" }) }).select("_id").lean(),
-    Panel.findOne({ ...target, ...eligiblePanel, _id: panelId }).select("maxProjects").lean(),
+      ...(guideId && id(guideId) !== id(source.guideFaculty) && { school: target.school, role: "faculty" }) }).select("name").lean(),
+    Panel.findOne({ ...target, ...eligiblePanel, _id: panelId }).select("panelName maxProjects").lean(),
     resolveTeam(source, target, master),
     ProgramConfig.findOne(target).lean(),
   ]);
@@ -140,9 +144,19 @@ export async function continueProject(input, actorId) {
     Project.countDocuments({ ...target, guideFaculty: guide._id, status: "active" }),
     Project.countDocuments({ ...target, panel: panel._id, status: "active" }),
   ]);
-  if (config?.maxProjectsPerGuide && guideLoad >= config.maxProjectsPerGuide) throw reject("The guide has reached the target-year project limit.", 409);
+  const pendingGuideLoad = reservations?.guides.get(id(guide)) || 0;
+  const pendingPanelLoad = reservations?.panels.get(id(panel)) || 0;
+  if (config?.maxProjectsPerGuide && guideLoad + pendingGuideLoad >= config.maxProjectsPerGuide) throw reject("The guide has reached the target-year project limit.", 409);
   const panelLimit = panel.maxProjects ?? config?.maxProjectsPerPanel;
-  if (panelLimit && panelLoad >= panelLimit) throw reject("The panel has reached its project limit.", 409);
+  if (panelLimit && panelLoad + pendingPanelLoad >= panelLimit) throw reject("The panel has reached its project limit.", 409);
+
+  if (students.some(link => reservations?.students.has(id(link.student)))) {
+    throw reject("A target-year team member is already assigned in an earlier ready row.", 409);
+  }
+  return { source, guide, panel, students };
+}
+
+async function createContinuation({ source, guide, panel, students }, target, actorId) {
 
   // Ensure the uniqueness constraint is installed before accepting concurrent continuations.
   await Project.init();
@@ -168,4 +182,87 @@ export async function continueProject(input, actorId) {
     if (error.code === 11000) throw reject("This project already has a continuation, or its target-year record conflicts.", 409);
     throw error;
   }
+}
+
+export async function continueProject(input, actorId) {
+  const context = await continuationContext(input);
+  const prepared = await prepareContinuation(input, context);
+  return createContinuation(prepared, context.target, actorId);
+}
+
+function importCell(row, field) {
+  const value = row?.[field];
+  if (value == null) return "";
+  if (typeof value !== "string" || value.length > 250) throw reject(`Invalid value for ${field}.`);
+  return value.trim();
+}
+
+async function resolveImportRow(row, { target, master }) {
+  let sourceProjectId = importCell(row, "sourceProjectId");
+  let panelId = importCell(row, "panelId");
+  let guideId = importCell(row, "guideId");
+  if (!sourceProjectId) {
+    const name = importCell(row, "projectName");
+    const sourceYear = importCell(row, "sourceAcademicYear");
+    if (!name) throw reject("Enter a project name or project ID.");
+    const years = (master.academicYears || []).map(year => year.year).filter(year =>
+      earlierYear(year, target.academicYear) && (!sourceYear || contextValue(year) === contextValue(sourceYear)));
+    const matches = await Project.find({ school: target.school, program: target.program, status: continuable,
+      academicYear: { $in: years }, name: exactContextRegex(name) }).select("_id").limit(2).lean();
+    if (matches.length !== 1) throw reject(matches.length ? "Multiple projects match. Enter the source academic year or the project ID." : "No earlier project matches in this programme.");
+    sourceProjectId = id(matches[0]);
+  }
+  if (!panelId) {
+    const panelName = importCell(row, "panel");
+    if (!panelName) throw reject("Enter the name or ID of a target-year panel.");
+    const reference = mongoose.isObjectIdOrHexString(panelName) ? { _id: panelName } : { panelName: exactContextRegex(panelName) };
+    const matches = await Panel.find({ ...target, ...eligiblePanel, ...reference })
+      .select("_id").limit(2).lean();
+    if (matches.length !== 1) throw reject(matches.length ? "Multiple panels share that name. Use the panel ID from the template." : "No active panel matches in the target year.");
+    panelId = id(matches[0]);
+  }
+  const employeeId = importCell(row, "guideEmployeeId");
+  if (!guideId && employeeId) {
+    const guide = await Faculty.findOne({ school: target.school, role: "faculty", isActive: { $ne: false }, employeeId: exactContextRegex(employeeId) }).select("_id").lean();
+    if (!guide) throw reject("No active guide matches this employee ID in the target school.");
+    guideId = id(guide);
+  }
+  return { sourceProjectId, panelId, guideId };
+}
+
+export async function importProjectContinuations(input, actorId, preview) {
+  const { rows } = input;
+  if (!Array.isArray(rows) || !rows.length || rows.length > MAX_IMPORT_ROWS) {
+    throw reject(`Upload between 1 and ${MAX_IMPORT_ROWS} project rows at a time.`);
+  }
+  const context = await continuationContext(input);
+  const reservations = preview ? { projects: new Set(), students: new Set(), guides: new Map(), panels: new Map() } : undefined;
+  const results = [];
+  for (const [index, row] of rows.entries()) {
+    const result = { rowNumber: Number.isSafeInteger(row?.rowNumber) && row.rowNumber > 0 ? row.rowNumber : index + 2 };
+    try {
+      result.projectName = importCell(row, "projectName");
+      result.panelName = importCell(row, "panel");
+      const choices = await resolveImportRow(row, context);
+      const prepared = await prepareContinuation(choices, context, reservations);
+      const { source, guide, panel, students } = prepared;
+      Object.assign(result, { projectName: source.name, sourceAcademicYear: source.academicYear, panelName: panel.panelName, guideName: guide.name });
+      if (preview) {
+        reservations.projects.add(id(source));
+        students.forEach(link => reservations.students.add(id(link.student)));
+        reservations.guides.set(id(guide), (reservations.guides.get(id(guide)) || 0) + 1);
+        reservations.panels.set(id(panel), (reservations.panels.get(id(panel)) || 0) + 1);
+        result.assignment = { sourceProjectId: id(source), panelId: id(panel), guideId: id(guide) };
+      } else {
+        await createContinuation(prepared, context.target, actorId);
+      }
+      result.status = preview ? "ready" : "continued";
+    } catch (error) {
+      if (![400, 409].includes(error.statusCode) && error.name !== "ValidationError") throw error;
+      result.status = "error";
+      result.message = error.message;
+    }
+    results.push(result);
+  }
+  return results;
 }

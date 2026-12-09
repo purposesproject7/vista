@@ -42,9 +42,9 @@ export default function ProjectReviewOptions({ review, team }) {
       {data?.history && (
         <div className="space-y-3">
           <h3 className="font-semibold text-slate-900">Previous panel marks</h3>
-          {!data.history.length && <p className="text-sm text-slate-600">This project has no earlier years linked.</p>}
-          {data.history.map(stage => (
-            <div key={stage.academicYear} className="space-y-1">
+          {!data.history.length && <p className="text-sm text-slate-600">No panel marks have been submitted for this project yet.</p>}
+          {data.history.map((stage, index) => (
+            <div key={index} className="space-y-1">
               <h4 className="text-sm font-medium">{stage.academicYear}</h4>
               <p className="text-xs text-slate-600">
                 {[stage.projectName, stage.guideName, stage.panelName].filter(Boolean).join(" · ")}

@@ -288,7 +288,7 @@ useEffect(() => {
                       name="type"
                       value={formData.type}
                       onChange={(e) => handleInputChange('type', e.target.value)}
-                      placeholder="e.g., Research, Development, Innovation"
+                      placeholder="hardware or software"
                     />
 
                     <Input

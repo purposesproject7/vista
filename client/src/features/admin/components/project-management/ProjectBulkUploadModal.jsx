@@ -119,7 +119,7 @@ const ProjectBulkUploadModal = ({ isOpen, onClose, onUpload, filters }) => {
             <li>Download the template and fill in project details</li>
             <li>Required fields: name, guideFacultyEmpId, teamMembers</li>
             <li>teamMembers: Enter comma-separated student registration numbers</li>
-            <li>type: Research, Development, Innovation, etc.</li>
+            <li>type: hardware or software</li>
             <li>specialization: AI, Web Dev, IoT, etc.</li>
             {filters && <li>Projects will be added to: {filters.schoolName || 'Selected School'} - {filters.programmeName || 'Selected Programme'}</li>}
           </ul>

@@ -34,6 +34,7 @@ import CoordinatorRequestAccess from "./features/project-coordinator/pages/Reque
 import CoordinatorRubricsManagement from "./features/project-coordinator/pages/RubricsManagement";
 import CoordinatorModificationsManagement from "./features/project-coordinator/pages/ModificationsManagement";
 import CoordinatorReports from "./features/project-coordinator/pages/CoordinatorReports";
+import ProjectContinuationPage from "./features/project-continuation/ProjectContinuationPage";
 
 import Login from "./features/auth/pages/Login";
 import ForgotPassword from "./features/auth/pages/ForgotPassword";
@@ -253,6 +254,14 @@ function AppRoutes() {
                   }
                 />
                 <Route
+                  path="project-continuation"
+                  element={
+                    <ProtectedRoute allowedRoles={["admin"]}>
+                      <ProjectContinuationPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
                   path="reports"
                   element={
                     <ProtectedRoute allowedRoles={["admin"]}>
@@ -342,6 +351,14 @@ function AppRoutes() {
                   element={
                     <ProtectedRoute allowedRoles={["project_coordinator"]}>
                       <CoordinatorPanelManagement />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="project-continuation"
+                  element={
+                    <ProtectedRoute allowedRoles={["project_coordinator"]}>
+                      <ProjectContinuationPage coordinator />
                     </ProtectedRoute>
                   }
                 />

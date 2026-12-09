@@ -7,168 +7,71 @@ import { fetchMasterData } from "../../services/adminApi";
 import { useToast } from "../../../../shared/hooks/useToast";
 import { useAuth } from "../../../../shared/hooks/useAuth";
 
+const normalize = value => String(value ?? "").trim().toLowerCase();
+
 const AcademicFilterSelector = ({
   onFilterComplete,
   className = "",
   showYear = true,
   allowAllPrograms = false,
 }) => {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [masterData, setMasterData] = useState(null);
   const [showAllPrograms, setShowAllPrograms] = useState(false);
   const { showToast } = useToast();
   const { user, isSudoAdmin } = useAuth();
   const sudo = isSudoAdmin();
 
-  const [options, setOptions] = useState({
-    schools: [],
-    programs: [],
-    years: [],
-  });
-
-  const [filters, setFilters] = useState({
-    school: "",
-    program: "",
-    year: "",
-  });
-
-  // Fetch master data on mount
-  useEffect(() => {
-    loadMasterData();
-  }, []);
-
-  const loadMasterData = async () => {
-    try {
-      setLoading(true);
-      const response = await fetchMasterData();
-
-      if (response.success) {
-        const data = response.data;
-        setMasterData(data);
-
-        // Set schools options - store both name and code for matching
-        const schoolOptions =
-          data.schools
-            ?.filter((s) => s.isActive !== false)
-            ?.map((s) => ({
-              value: s.code, // Use code as value for department matching
-              label: s.name,
-              name: s.name,
-              code: s.code,
-            })) || [];
-
-        // Set years options
-        const yearOptions =
-          data.academicYears
-            ?.filter((y) => y.isActive !== false)
-            ?.map((y) => ({
-              value: y.year,
-              label: y.year,
-            })) || [];
-
-        setOptions((prev) => ({
-          ...prev,
-          schools: schoolOptions,
-          years: yearOptions,
-        }));
-
-        if (!sudo && user?.school) {
-          setFilters(prev => ({ ...prev, school: user.school }));
-        }
-      }
-    } catch (error) {
-      console.error("Error loading master data:", error);
-      showToast("Failed to load master data", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Update programs when school changes
-  useEffect(() => {
-    if (filters.school && masterData) {
-      // Filter programs from both 'departments' and 'programs' arrays to handle data inconsistencies
-      // Backend mapping says 'department' stores program data, but some data exists in 'programs'
-      const deptPrograms =
-        masterData.departments
-          ?.filter((d) => d.isActive !== false && d.school === filters.school)
-          ?.map((d) => ({
-            value: d.name, // programs are stored by name, never the code
-            label: d.name,
-            name: d.name,
-            code: d.code,
-          })) || [];
-
-      const progPrograms =
-        masterData.programs
-          ?.filter((p) => p.isActive !== false && p.school === filters.school)
-          ?.map((p) => ({
-            value: p.name, // programs are stored by name, never the code
-            label: p.name,
-            name: p.name,
-            code: p.code,
-          })) || [];
-
-      // Merge and deduplicate by value (name)
-      const allPrograms = [...deptPrograms, ...progPrograms];
-      const uniquePrograms = Array.from(
-        new Map(allPrograms.map((item) => [item.value, item])).values()
-      );
-
-      setOptions((prev) => ({
-        ...prev,
-        programs: uniquePrograms,
-      }));
-
-      // Reset dependent filter
-      setFilters((prev) => ({
-        ...prev,
-        program: "",
-      }));
-    } else if (!filters.school) {
-      // Clear programs when no school selected
-      setOptions((prev) => ({
-        ...prev,
-        programs: [],
-      }));
-    }
-  }, [filters.school, masterData]);
+  const [filters, setFilters] = useState({ school: "", program: "", year: "" });
 
   useEffect(() => {
-    const programValid = showAllPrograms || filters.program;
-    const isComplete =
-      filters.school && programValid && (!showYear || filters.year);
-
-    if (isComplete) {
-      onFilterComplete({
-        school: filters.school, // Pass school code (value of the select)
-        program: showAllPrograms ? 'all' : filters.program, // Backend uses 'program' field
-        department: showAllPrograms ? 'all' : filters.program, // Keep for backward compatibility
-        academicYear: showYear ? filters.year : null,
-        programme: showAllPrograms ? 'all' : filters.program, // Also include as programme for clarity
+    let cancelled = false;
+    fetchMasterData()
+      .then(response => {
+        if (!cancelled && response.success) setMasterData(response.data);
+      })
+      .catch(() => {
+        if (!cancelled) showToast("Failed to load master data", "error");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
+    return () => { cancelled = true; };
+  }, [showToast]);
+
+  const schools = (masterData?.schools || []).filter(school => school.isActive !== false);
+  const schoolValue = sudo ? filters.school : user?.school;
+  const selectedSchool = schoolValue && schools.find(school =>
+    [school.code, school.name].some(value => normalize(value) === normalize(schoolValue))
+  );
+  const schoolCode = selectedSchool?.code || "";
+  const schoolAliases = selectedSchool ? [selectedSchool.code, selectedSchool.name].map(normalize) : [];
+  const availablePrograms = [...(masterData?.departments || []), ...(masterData?.programs || [])].filter(program =>
+    program.isActive !== false && schoolAliases.includes(normalize(program.school))
+  );
+  const programOptions = [...new Map(availablePrograms.map(program => [program.name, {
+    value: program.name, label: program.name,
+  }])).values()];
+  const program = showAllPrograms ? "all" : programOptions.find(option => option.value === filters.program)?.value;
+  const validYear = showYear ? filters.year : null;
+
+  useEffect(() => {
+    if (schoolCode && program && (!showYear || validYear)) {
+      onFilterComplete({ school: schoolCode, program, department: program, academicYear: validYear, programme: program });
     }
-  }, [filters, onFilterComplete, showYear, showAllPrograms]);
+  }, [schoolCode, program, validYear, onFilterComplete, showYear]);
 
   const handleChange = (key, value) => {
-    const newFilters = { ...filters, [key]: value };
-
-    // Reset dependent filters
-    if (key === "school") {
-      newFilters.program = "";
-      setOptions((prev) => ({ ...prev, programs: [] }));
-    }
-
-    setFilters(newFilters);
+    setFilters(previous => ({ ...previous, ...(key === "school" && { program: "" }), [key]: value }));
   };
 
   const steps = [
-    { key: "school", label: "School", options: options.schools, enabled: sudo, isLocked: !sudo },
+    { key: "school", label: "School", options: schools.map(({ code, name }) => ({ value: code, label: name })), enabled: sudo, isLocked: !sudo },
     {
       key: "program",
       label: "Program",
-      options: options.programs,
-      enabled: !!filters.school,
+      options: programOptions,
+      enabled: Boolean(schoolCode) && programOptions.length > 0,
     },
   ];
 
@@ -176,14 +79,17 @@ const AcademicFilterSelector = ({
     steps.push({
       key: "year",
       label: "Academic Year",
-      options: options.years,
-      enabled: !!filters.school,
+      options: (masterData?.academicYears || []).filter(year => year.isActive !== false).map(({ year }) => ({ value: year, label: year })),
+      enabled: Boolean(schoolCode),
     });
   }
 
-  const allSelected = steps.every((step) => filters[step.key]);
+  const selectedValues = { school: schoolCode, program, year: validYear };
+  const schoolUnavailable = masterData && !sudo && !schoolCode;
+  const programsUnavailable = schoolCode && programOptions.length === 0;
+  const allSelected = steps.every((step) => selectedValues[step.key]);
   const totalSteps = steps.length;
-  const completedSteps = steps.filter((step) => filters[step.key]).length;
+  const completedSteps = steps.filter((step) => selectedValues[step.key]).length;
 
   return (
     <Card className={`sticky top-4 z-30 ${className}`}>
@@ -216,26 +122,22 @@ const AcademicFilterSelector = ({
         )}
       </div>
 
-      <div
-        className={`grid grid-cols-1 md:grid-cols-${showYear ? "3" : "2"
-          } gap-3`}
-      >
+      <div className={`grid grid-cols-1 gap-3 ${showYear ? "md:grid-cols-3" : "md:grid-cols-2"}`}>
         {steps.map((step) => (
           <div key={step.key} className="flex flex-col">
             <Select
               label={step.label}
-              value={filters[step.key]}
+              value={selectedValues[step.key]}
               onChange={(value) => handleChange(step.key, value)}
               options={step.options}
               placeholder={
-                step.isLocked ? `Locked to ${filters.school || user?.school}` :
-                (step.enabled || step.key === "school" ? `Select ${step.label}` : "Select previous first")
+                step.isLocked && user?.school ? `Locked to ${user.school}` : `Select ${step.label}`
               }
               className={(!step.enabled && !step.isLocked) || (step.key === 'program' && showAllPrograms) ? "opacity-50 pointer-events-none" : ""}
               disabled={(!step.enabled || step.isLocked) || (step.key === 'program' && showAllPrograms)}
             />
 
-            {step.key === 'program' && allowAllPrograms && filters.school && (
+            {step.key === 'program' && allowAllPrograms && schoolCode && (
               <div className="flex items-center mt-2">
                 <input
                   type="checkbox"
@@ -253,11 +155,10 @@ const AcademicFilterSelector = ({
         ))}
       </div>
 
-      {filters.school && options.programs.length === 0 && (
+      {(schoolUnavailable || programsUnavailable) && (
         <div className="mt-3 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
           <p className="text-sm text-yellow-800">
-            ⚠️ No programs found for the selected school. Please select a
-            different school or add programs in the database.
+            {schoolUnavailable ? "Your assigned school is unavailable. Ask a system admin to check your school assignment." : "This school has no active programmes."}
           </p>
         </div>
       )}

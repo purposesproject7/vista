@@ -6,7 +6,7 @@ import { AcademicCapIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
 import { fetchFacultyMasterData, fetchProfile } from "../../services/coordinatorApi";
 import { useCoordinatorContext } from "../../context/CoordinatorContext";
 
-const AcademicFilterSelector = ({ onFilterComplete, className = "" }) => {
+const AcademicFilterSelector = ({ onFilterComplete, onFilterIncomplete, className = "" }) => {
   const [loading, setLoading] = useState(false);
   // Programs come from the coordinator's own assignments, as stored: the
   // server matches the requested program against exactly these values.
@@ -113,8 +113,10 @@ const AcademicFilterSelector = ({ onFilterComplete, className = "" }) => {
           year: academicYear,
           academicYearSemester: academicYear // Legacy field alias
         });
+        return;
       }
     }
+    onFilterIncomplete?.(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localFilters, assignments, onFilterComplete]);
 
