@@ -1,6 +1,7 @@
 import { validateStudentAssignment } from "../utils/assignmentContext.js";
 import { academicContextPlugin, contextError, contextFields, contextValue, escapeRegex, readMasterContext } from "../utils/academicContext.js";
 import mongoose from "mongoose";
+import bcrypt from "bcryptjs";
 
 const studentSchema = new mongoose.Schema(
   {
@@ -18,7 +19,7 @@ const studentSchema = new mongoose.Schema(
     isActive: { type: Boolean, default: true },
 
     // Auth fields (mirrors facultySchema.js)
-    password: { type: String, required: true },
+    password: { type: String, required: true }, // defaults to Vit<regNo>@123 on create
     role: {
       type: String,
       enum: ["student"],
@@ -87,6 +88,15 @@ studentSchema.pre(['findOne', 'findOneAndUpdate', 'updateOne', 'deleteOne', 'fin
   if (query._id || contextFields.every(field => query[field]) || (!query.regNo && !query.emailId)) return;
   const matches = await this.model.collection.find(query).project({ _id: 1 }).limit(2).toArray();
   if (matches.length > 1) throw contextError('Student identity spans multiple academic contexts. Select the school, programme and academic year or use the student ID.');
+});
+
+// A new student created without a password gets the default Vit<regNo>@123
+// (bcrypt-hashed). A sibling record of the same regNo overrides it below.
+studentSchema.statics.defaultPassword = (regNo) => `Vit${regNo}@123`;
+studentSchema.pre('validate', async function() {
+  if (!this.isNew || this.password || !this.regNo) return;
+  this.password = await bcrypt.hash(this.constructor.defaultPassword(this.regNo), 10);
+  this.isDefaultPassword = true;
 });
 
 // Records of one person stay consistent: an email belongs to one regNo, a new

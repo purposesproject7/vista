@@ -8,15 +8,9 @@ import Faculty from "../models/facultySchema.js";
 import Marks from "../models/marksSchema.js";
 import { logger } from "../utils/logger.js";
 import { buildCoordinatorFilterQuery, buildCaseInsensitiveFilter, warnOnFilterMismatch } from "../utils/filterHelpers.js";
-import bcrypt from "bcryptjs";
-import crypto from "crypto";
 import { EmailService } from "./emailService.js";
 
 const STUDENT_EMAIL_DOMAIN = "@vitstudent.ac.in";
-
-function generateDefaultPassword() {
-  return crypto.randomBytes(9).toString("base64url");
-}
 
 export class StudentService {
   /**
@@ -862,9 +856,8 @@ export class StudentService {
           // But let's assume it might still be part of some schema version.
           // I will strip the 'reviews: reviewsMap' part to be safe.
 
-          // Create student with an auto-generated default password
-          const rawPassword = generateDefaultPassword();
-          const hashedPassword = await bcrypt.hash(rawPassword, 10);
+          // The model sets the default password (Vit<regNo>@123)
+          const rawPassword = Student.defaultPassword(studentData.regNo);
 
           const student = new Student({
             regNo: studentData.regNo,
@@ -880,8 +873,6 @@ export class StudentService {
             requiresContribution: markingSchema.requiresContribution || false,
             contributionType: markingSchema.contributionType || "none",
             isActive: true,
-            password: hashedPassword,
-            isDefaultPassword: true,
           });
 
           await student.save();

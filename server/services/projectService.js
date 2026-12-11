@@ -852,10 +852,7 @@ export class ProjectService {
           // imported StudentService in top of file? No. Need to check imports.
           // Assuming we import StudentService. If not, safe default is direct creation.
 
-          student = new Student({
-            ...newStudentData,
-            password: `Vit${regNo}@123`, // Default password
-          });
+          student = new Student(newStudentData); // default password set by the model
           await student.save();
 
           logger.info("student_auto_created_with_project", {
