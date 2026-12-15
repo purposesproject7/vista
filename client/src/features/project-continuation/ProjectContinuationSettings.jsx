@@ -54,7 +54,9 @@ export default function ProjectContinuationSettings({ context, coordinator = fal
       setProjectId("");
       setGuideId("");
       setPanelId("");
-      setFeedback({ message: `${data.data.name} continued into ${data.data.academicYear}.` });
+      const { name, academicYear: continuedYear, createdEnrollments } = data.data;
+      const enrolmentMessage = createdEnrollments ? ` Enrolled ${createdEnrollments} returning ${createdEnrollments === 1 ? "student" : "students"}.` : "";
+      setFeedback({ message: `${name} continued into ${continuedYear}.${enrolmentMessage}` });
       refresh();
     } catch (error) {
       setFeedback({ error: true, message: error.response?.data?.message || "Unable to continue this project." });
@@ -73,7 +75,7 @@ export default function ProjectContinuationSettings({ context, coordinator = fal
       {options?.enabled && (
         <>
           <p className="text-sm text-slate-600">
-            Enroll returning students in their home programmes and create the panels for {academicYear} before continuing projects.
+            Create an active panel for {academicYear}, then continue a project. Returning students are automatically enrolled in their home programmes, and you can keep the current guide.
           </p>
           <section className="space-y-3 rounded-lg border border-slate-200 p-4">
             <h2 className="font-semibold text-slate-900">Continue one project</h2>

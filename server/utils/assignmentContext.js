@@ -23,11 +23,12 @@ export async function validateProjectAssignments() {
   if (![...contextFields, 'students', 'panel', 'reviewPanels'].some(field => this.isModified(field))) return;
   const Student = this.constructor.db.models.Student;
   const Panel = this.constructor.db.models.Panel;
+  const session = this.$session();
   const master = await readMasterContext();
   const studentIds = this.students.map(student => student._id || student);
   if (new Set(studentIds.map(String)).size !== studentIds.length) throw new Error('A student cannot occur twice in a project.');
   if (Student && studentIds.length) {
-    const students = await Student.collection.find({ _id: { $in: studentIds } }).toArray();
+    const students = await Student.collection.find({ _id: { $in: studentIds } }, { session }).toArray();
     if (students.length !== studentIds.length || students.some(student => !sameYear(student, this, master))) throw new Error('Every project member must exist in the same academic year as the project.');
     // Two records of one person (same regNo, other programme) cannot share a team
     if (new Set(students.map(student => contextValue(student.regNo))).size !== students.length) throw new Error('A student cannot occur twice in a project.');
@@ -35,7 +36,7 @@ export async function validateProjectAssignments() {
   const panelIds = [this.panel, ...(this.reviewPanels || []).map(assignment => assignment.panel)].filter(Boolean).map(panel => panel._id || panel);
   if (Panel && panelIds.length) {
     const uniqueIds = [...new Map(panelIds.map(id => [String(id), id])).values()];
-    const panels = await Panel.collection.find({ _id: { $in: uniqueIds } }).toArray();
+    const panels = await Panel.collection.find({ _id: { $in: uniqueIds } }, { session }).toArray();
     if (panels.length !== uniqueIds.length || panels.some(panel => !sameContext(panel, this, master))) throw new Error('Project panels must exist in the same school, programme and academic year.');
   }
 }

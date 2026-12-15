@@ -73,7 +73,7 @@ export default function ContinuationWorkbookImport({ options, path, context, onI
       <h2 className="font-semibold text-slate-900">Continue projects from Excel</h2>
       <p className="text-sm text-slate-600">
         Copy the projects you want from Earlier Projects into Assignments. Fill in the target panel for each row.
-        Leave Guide Employee ID blank to keep the existing guide.
+        Leave Guide Employee ID blank to keep the existing guide. Confirming the import enrols returning students automatically.
       </p>
       <div className="flex flex-wrap items-end gap-4">
         <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={downloadTemplate}>Download Excel template</Button>
@@ -107,7 +107,14 @@ export default function ContinuationWorkbookImport({ options, path, context, onI
                     <td className="px-3 py-2">{row.panelName || "—"}</td>
                     <td className="px-3 py-2">{row.guideName || "—"}</td>
                     <td className={`px-3 py-2 ${row.status === "error" ? "text-red-700" : "text-green-700"}`}>
-                      <div className="font-medium">{statusLabel[row.status]}</div>{row.message && <div>{row.message}</div>}
+                      <div className="font-medium">{statusLabel[row.status]}</div>
+                      {row.message && <div>{row.message}</div>}
+                      {row.status === "ready" && row.newEnrollments > 0 && (
+                        <div>{row.newEnrollments} {row.newEnrollments === 1 ? "student" : "students"} to enrol</div>
+                      )}
+                      {row.status === "continued" && row.createdEnrollments > 0 && (
+                        <div>{row.createdEnrollments} {row.createdEnrollments === 1 ? "student" : "students"} enrolled</div>
+                      )}
                     </td>
                   </tr>
                 ))}
