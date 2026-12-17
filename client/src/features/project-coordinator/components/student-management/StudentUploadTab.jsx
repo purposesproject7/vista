@@ -8,7 +8,6 @@ import Input from '../../../../shared/components/Input';
 import ExcelUpload from '../../../../shared/components/ExcelUpload';
 import * as coordinatorApi from '../../services/coordinatorApi';
 import { useToast } from '../../../../shared/hooks/useToast';
-import { useCoordinatorScope } from "../../context/CoordinatorContext";
 
 const StudentUploadTab = () => {
     const [filters, setFilters] = useState(null);
@@ -26,7 +25,6 @@ const StudentUploadTab = () => {
         PAT: false
     });
     const { showToast } = useToast();
-    const scope = useCoordinatorScope();
 
     const templateColumns = ['regNo', 'name', 'emailId', 'phoneNumber', 'PAT'];
 
@@ -52,18 +50,11 @@ const StudentUploadTab = () => {
             const enrichedData = parsedData.map(student => ({
                 ...student,
                 PAT: student.PAT === 'true' || student.PAT === 'TRUE' || student.PAT === true || student.PAT === 1,
-                school: scope.school,
-                program: scope.program,
-                academicYear: filters?.year,
-                // Additional fields if needed by backend
-                schoolId: scope.school,
-                programmeId: scope.program,
-                yearId: filters?.year,
             }));
 
-            // Coordinator API expects just the data, often wrapped or array
-            // Based on previous analysis: bulkUploadStudents(students) -> post { students: [...] }
-            const result = await coordinatorApi.bulkUploadStudents(enrichedData);
+            const result = await coordinatorApi.bulkUploadStudents(enrichedData, {
+                school: filters.school, program: filters.program, academicYear: filters.year,
+            });
 
             // Parse the actual server response
             const { created = 0, updated = 0, errors = 0 } = result.data || {};
@@ -107,8 +98,8 @@ const StudentUploadTab = () => {
             setIsAddingStudent(true);
             const studentData = {
                 ...formData,
-                school: scope.school,
-                program: scope.program,
+                school: filters.school,
+                program: filters.program,
                 academicYear: filters.year,
             };
 
@@ -134,7 +125,7 @@ const StudentUploadTab = () => {
     return (
         <div className="space-y-6">
             {/* Academic Filter Selector */}
-            <AcademicFilterSelector onFilterComplete={handleFilterComplete} />
+            <AcademicFilterSelector onFilterComplete={handleFilterComplete} onFilterIncomplete={handleFilterComplete} />
 
             {/* Upload Options - only show when filters are complete */}
             {filters && (

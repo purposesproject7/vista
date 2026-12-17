@@ -110,9 +110,9 @@ export const assignPanelToProject = async (assignmentData) => {
   }
 };
 
-export const bulkAssignPanelsToProjects = async (assignments) => {
+export const bulkAssignPanelsToProjects = async (assignments, context) => {
   try {
-    const response = await api.post("/admin/panels/bulk-assign", { assignments });
+    const response = await api.post("/admin/panels/bulk-assign", { ...context, assignments });
     return response.data;
   } catch (error) {
     throw new Error(error.response?.data?.message || "Failed to bulk assign panels");

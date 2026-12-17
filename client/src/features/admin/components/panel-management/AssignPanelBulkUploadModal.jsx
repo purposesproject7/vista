@@ -11,7 +11,7 @@ const ASSIGNMENT_TEMPLATE_COLUMNS = [
   "PanelName"
 ];
 
-const AssignPanelBulkUploadModal = ({ isOpen, onClose, onSuccess }) => {
+const AssignPanelBulkUploadModal = ({ isOpen, onClose, onSuccess, filters }) => {
   const [parsedData, setParsedData] = useState(null);
   const [uploadStatus, setUploadStatus] = useState(null);
   const [uploading, setUploading] = useState(false);
@@ -30,7 +30,8 @@ const AssignPanelBulkUploadModal = ({ isOpen, onClose, onSuccess }) => {
     setUploadStatus({ type: "info", message: "Uploading..." });
 
     try {
-      const response = await bulkAssignPanelsToProjects(parsedData);
+      const { school, program, academicYear } = filters;
+      const response = await bulkAssignPanelsToProjects(parsedData, { school, program, academicYear });
 
       setUploadStatus({
         type: "success",

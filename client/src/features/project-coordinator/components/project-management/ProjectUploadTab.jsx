@@ -65,7 +65,10 @@ const ProjectUploadTab = () => {
                 };
             });
 
-            const response = await coordinatorApi.bulkCreateProjects(enrichedData, { ignoreDepartmentMismatch });
+            const response = await coordinatorApi.bulkCreateProjects(enrichedData, {
+                ignoreDepartmentMismatch,
+                context: { school: filters.school, program: filters.program, academicYear: filters.year },
+            });
 
             if (!response.success) {
                 throw new Error(response.message || 'Failed to upload projects');
@@ -156,7 +159,7 @@ const ProjectUploadTab = () => {
     return (
         <div className="space-y-6">
             {/* Academic Filter Selector */}
-            <AcademicFilterSelector onFilterComplete={handleFilterComplete} />
+            <AcademicFilterSelector onFilterComplete={handleFilterComplete} onFilterIncomplete={handleFilterComplete} />
 
             {/* Upload Options - only show when filters are complete */}
             {filters && (

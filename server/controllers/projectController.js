@@ -182,7 +182,11 @@ export async function createProject(req, res) {
  */
 export async function createProjectsBulk(req, res) {
   try {
-    const results = await ProjectService.createProjectsBulk(
+    const { school, projects } = req.body;
+    if (!Array.isArray(projects) || projects.some(project => !project || !canAdminSchool(req.user, project.school || school))) {
+      return res.status(403).json({ success: false, message: "Projects must belong to a school you administer." });
+    }
+    const results = await ProjectService.bulkCreateProjects(
       req.body,
       req.user._id,
     );
@@ -204,9 +208,9 @@ export async function createProjectsBulk(req, res) {
       userId: req.user._id,
     });
 
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
-      message: "Server error during bulk project creation.",
+      message: error.statusCode ? error.message : "Server error during bulk project creation.",
     });
   }
 }

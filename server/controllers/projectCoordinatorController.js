@@ -91,6 +91,17 @@ function verifyContext(item, coordinator) {
     (!item.academicYear || contextValue(candidate.academicYear) === contextValue(own.academicYear));
 }
 
+const coordinatorScope = ({ coordinator: { school, program, academicYear } }) => ({ school, program, academicYear });
+
+function uploadMatchesContext(rows, req) {
+  const context = coordinatorScope(req);
+  return rows.every(row => row && typeof row === "object" && verifyContext({
+    school: row.school ?? context.school,
+    program: row.program ?? row.department ?? context.program,
+    academicYear: row.academicYear ?? context.academicYear,
+  }, req.coordinator));
+}
+
 // ==================== Profile & Permissions ====================
 
 export async function getProfile(req, res) {
@@ -674,7 +685,6 @@ export async function getStudentList(req, res) {
 }
 
 // A regNo may have records in several contexts; coordinators act on the one in theirs
-const coordinatorScope = req => ({ school: req.coordinator.school, program: req.coordinator.program, academicYear: req.coordinator.academicYear });
 
 /**
  * Get student by registration number (project coordinator)
@@ -778,6 +788,9 @@ export async function uploadStudents(req, res) {
       });
     }
 
+    if (!uploadMatchesContext(students, req)) {
+      return res.status(400).json({ success: false, message: "Every student row must match the selected school, programme and academic term." });
+    }
     const result = await StudentService.uploadStudents(
       students,
       coordinator.academicYear,
@@ -925,7 +938,7 @@ export async function getProjectList(req, res) {
 
 export async function createProject(req, res) {
   try {
-    const context = getCoordinatorContext(req);
+    const context = coordinatorScope(req);
 
     // Apply context
     req.body.academicYear = context.academicYear;
@@ -987,15 +1000,12 @@ export async function createProjectsBulk(req, res) {
       });
     }
 
-    const context = getCoordinatorContext(req);
+    const context = coordinatorScope(req);
+    if (!uploadMatchesContext(projects, req)) {
+      return res.status(400).json({ success: false, message: "Every project row must match the selected school, programme and academic term." });
+    }
 
-    // Enrich projects with coordinator context
-    const enrichedProjects = projects.map(p => ({
-      ...p,
-      academicYear: context.academicYear,
-      school: p.school || context.school,
-      program: p.program || context.program
-    }));
+    const enrichedProjects = projects.map(project => ({ ...project, ...context }));
 
     const result = await ProjectService.bulkCreateProjects(enrichedProjects, req.user._id, {
       ignoreDepartmentMismatch: ignoreDepartmentMismatch === true || ignoreDepartmentMismatch === "true"

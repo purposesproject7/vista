@@ -4,8 +4,7 @@ import AcademicFilterSelector from '../shared/AcademicFilterSelector';
 import StudentList from './StudentList';
 import StudentDetailsModal from './StudentDetailsModal';
 import { useToast } from '../../../../shared/hooks/useToast';
-import { fetchStudents, fetchStudentDetails, deleteStudent } from '../../services/coordinatorApi';
-import { useCoordinatorScope } from "../../context/CoordinatorContext";
+import { fetchStudents, deleteStudent } from '../../services/coordinatorApi';
 
 const StudentViewTab = () => {
     const [filters, setFilters] = useState(null);
@@ -14,7 +13,6 @@ const StudentViewTab = () => {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const { showToast } = useToast();
-    const scope = useCoordinatorScope();
 
     const handleFilterComplete = useCallback((selectedFilters) => {
         setFilters(selectedFilters);
@@ -32,14 +30,11 @@ const StudentViewTab = () => {
         try {
             setLoading(true);
 
-            // Mix user context into filters for Coordinator API
             const apiFilters = {
-                ...filters,
-                school: scope.school,
-                program: scope.program,
-                academicYear: filters.year // PC API expects 'academicYear' usually, verify if it expects 'year' or 'academicYear'
+                school: filters.school,
+                program: filters.program,
+                academicYear: filters.year,
             };
-            // In StudentManagement.jsx it was calling: school, program, academicYear: filters.year
 
             const response = await fetchStudents(apiFilters);
 
@@ -100,7 +95,9 @@ const StudentViewTab = () => {
         if (window.confirm(`Are you sure you want to delete student ${student.name} (${student.regNo})?`)) {
             try {
                 setLoading(true);
-                const response = await deleteStudent(student.regNo);
+                const response = await deleteStudent(student.regNo, {
+                    school: student.school, program: student.program, academicYear: student.academicYear,
+                });
                 if (response.success) {
                     showToast('Student deleted successfully', 'success');
                     loadStudents();
@@ -119,7 +116,7 @@ const StudentViewTab = () => {
     return (
         <div className="space-y-6">
             {/* Academic Filter Selector */}
-            <AcademicFilterSelector onFilterComplete={handleFilterComplete} />
+            <AcademicFilterSelector onFilterComplete={handleFilterComplete} onFilterIncomplete={handleFilterComplete} />
 
             {/* Student List - only show when filters are complete */}
             {filters && (

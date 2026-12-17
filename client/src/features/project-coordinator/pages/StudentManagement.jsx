@@ -20,7 +20,8 @@ const StudentManagement = () => {
       try {
         const response = await fetchStudents({
           school: scope.school,
-          program: scope.program
+          program: scope.program,
+          academicYear: scope.academicYear,
         });
         if (response.success) {
           setTotalStudents(response.students?.length || 0);
@@ -30,7 +31,7 @@ const StudentManagement = () => {
       }
     };
     if (user) loadStats();
-  }, [user, scope.school, scope.program]);
+  }, [user, scope.school, scope.program, scope.academicYear]);
 
   const studentTabs = [
     {
