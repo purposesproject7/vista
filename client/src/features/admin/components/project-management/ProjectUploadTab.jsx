@@ -58,22 +58,13 @@ useEffect(() => {
       setIsUploading(true);
       setUploadStatus(null);
 
-      const enrichedData = parsedData.map(project => {
-        const teamMembersArray = project.teamMembers
-          ? String(project.teamMembers).split(',').map(m => m.trim()).filter(Boolean)
-          : [];
-
-        return {
-          name: project.name,
-          guideFacultyEmpId: project.guideFacultyEmpId,
-          teamMembers: teamMembersArray,
-          type: project.type || 'software',
-          specialization: project.specialization || '',
-          school: filters.school,
-          department: filters.department,
-          academicYear: filters.academicYear
-        };
-      });
+      const enrichedData = parsedData.map(project => ({
+        ...project,
+        school: filters.school,
+        program: filters.program,
+        department: filters.department,
+        academicYear: filters.academicYear,
+      }));
 
       const response = await adminApi.bulkCreateProjects(enrichedData, {
         ignoreDepartmentMismatch,

@@ -47,23 +47,13 @@ const ProjectUploadTab = () => {
             setIsUploading(true);
             setUploadStatus(null);
 
-            const enrichedData = parsedData.map(project => {
-                const teamMembersArray = project.teamMembers
-                    ? String(project.teamMembers).split(',').map(m => m.trim()).filter(Boolean)
-                    : [];
-
-                return {
-                    name: project.name,
-                    guideFacultyEmpId: project.guideFacultyEmpId,
-                    teamMembers: teamMembersArray,
-                    type: project.type || 'software',
-                    specialization: project.specialization || '',
-                    school: filters.school,
-                    department: filters.department || filters.program, // PC context usually has program
-                    program: filters.program, // Explicitly pass program if available
-                    academicYear: filters.year || filters.academicYear // PC filter usually uses 'year'
-                };
-            });
+            const enrichedData = parsedData.map(project => ({
+                ...project,
+                school: filters.school,
+                department: filters.program,
+                program: filters.program,
+                academicYear: filters.year,
+            }));
 
             const response = await coordinatorApi.bulkCreateProjects(enrichedData, {
                 ignoreDepartmentMismatch,

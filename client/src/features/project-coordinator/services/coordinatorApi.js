@@ -1,5 +1,6 @@
 // src/features/project-coordinator/services/coordinatorApi.js
 import api from "../../../services/api";
+import { projectUploadFields } from "../../../shared/utils/projectUpload.js";
 
 /**
  * Project Coordinator API Service
@@ -321,11 +322,7 @@ export const createProject = async (projectData, options = {}) => {
 export const bulkCreateProjects = async (projectsList, options = {}) => {
   const { school, program, academicYear } = options.context || projectsList[0] || {};
   const projects = projectsList.map((project) => ({
-    name: project.name,
-    students: project.teamMembers || [],
-    guideFacultyEmpId: project.guideFacultyEmpId,
-    specialization: project.specialization || "",
-    type: project.type || "software",
+    ...projectUploadFields(project),
     school: project.school,
     program: project.program || project.department,
     department: project.department,

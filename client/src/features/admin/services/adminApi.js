@@ -1,5 +1,6 @@
 // src/features/admin/services/adminApi.js
 import api from "../../../services/api";
+import { projectUploadFields } from "../../../shared/utils/projectUpload.js";
 
 /**
  * Admin API Service
@@ -809,35 +810,18 @@ export const createProject = async (projectData, options = {}) => {
  */
 export const bulkCreateProjects = async (projectsList, options = {}) => {
   try {
-    // Validate before even hitting the API
-    const invalid = projectsList.filter(p => !p.name || !p.guideFacultyEmpId);
-    if (invalid.length > 0) {
-      throw new Error(`${invalid.length} project(s) are missing required fields (name or guideFacultyEmpId)`);
+    const projects = projectsList.map(project => ({
+      ...projectUploadFields(project),
+      school: project.school,
+      program: project.program || project.programme || project.department || "",
+      department: project.department || project.programme || "",
+      academicYear: project.academicYear,
+      semester: project.semester,
+    }));
+    const invalidCount = projects.filter(project => !project.name || !project.guideFacultyEmpId).length;
+    if (invalidCount > 0) {
+      throw new Error(`${invalidCount} ${invalidCount === 1 ? "row is" : "rows are"} missing required fields (project name or guide employee ID).`);
     }
-
-    const projects = projectsList.map((project) => {
-      // Safely ensure teamMembers is always an array
-      let students = [];
-      if (Array.isArray(project.teamMembers)) {
-        students = project.teamMembers;
-      } else if (typeof project.teamMembers === 'string') {
-        students = project.teamMembers.split(',').map(s => s.trim()).filter(Boolean);
-      }
-
-      return {
-        name: project.name.trim(),
-        students,
-        guideFacultyEmpId: project.guideFacultyEmpId.trim(),
-        specialization: project.specialization?.trim() || "",
-        type: project.type?.trim() || "software",
-        school: project.school,
-        program: project.programme || project.department || "", // for backend
-        department: project.department || project.programme || "", // keep separate
-        academicYear: project.academicYear,
-        semester: project.semester,
-        description: project.description?.trim() || "",
-      };
-    });
 
     // Body shape the server reads: { projects, ignoreDepartmentMismatch }.
     // options.signal lets the caller cancel the upload.
