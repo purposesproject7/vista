@@ -207,8 +207,8 @@ export const createStudent = async (studentData) => {
 /**
  * Bulk upload students
  */
-export const bulkUploadStudents = async (students) => {
-  const response = await api.post("/coordinator/student/bulk", { students });
+export const bulkUploadStudents = async (students, { school, program, academicYear } = students[0] || {}) => {
+  const response = await api.post("/coordinator/student/bulk", { students, school, program, academicYear });
   return response.data;
 };
 
@@ -223,8 +223,8 @@ export const updateStudent = async (regNo, data) => {
 /**
  * Delete student
  */
-export const deleteStudent = async (regNo) => {
-  const response = await api.delete(`/coordinator/student/${regNo}`);
+export const deleteStudent = async (regNo, context) => {
+  const response = await api.delete(`/coordinator/student/${regNo}`, { params: context });
   return response.data;
 };
 
@@ -305,6 +305,7 @@ export const createProject = async (projectData, options = {}) => {
     specialization: projectData.specialization || "",
     type: projectData.type || "software",
     school: projectData.school,
+    program: projectData.program || projectData.department,
     department: projectData.department,
     academicYear: projectData.academicYear,
     ignoreDepartmentMismatch: options.ignoreDepartmentMismatch,
@@ -318,6 +319,7 @@ export const createProject = async (projectData, options = {}) => {
  * Bulk create projects
  */
 export const bulkCreateProjects = async (projectsList, options = {}) => {
+  const { school, program, academicYear } = options.context || projectsList[0] || {};
   const projects = projectsList.map((project) => ({
     name: project.name,
     students: project.teamMembers || [],
@@ -325,12 +327,16 @@ export const bulkCreateProjects = async (projectsList, options = {}) => {
     specialization: project.specialization || "",
     type: project.type || "software",
     school: project.school,
+    program: project.program || project.department,
     department: project.department,
     academicYear: project.academicYear,
   }));
 
   const response = await api.post("/coordinator/projects/bulk", { 
     projects,
+    school,
+    program: program || projectsList[0]?.department,
+    academicYear,
     ignoreDepartmentMismatch: options.ignoreDepartmentMismatch
   }, {
     timeout: 120000, // 120s — bulk ops can be slow for large datasets
@@ -421,8 +427,9 @@ export const deletePanel = async (panelId) => {
 /**
  * Assign panel to project
  */
-export const assignPanelToProject = async ({ projectId, panelId }) => {
+export const assignPanelToProject = async ({ projectId, panelId }, context) => {
   const response = await api.post("/coordinator/projects/assign-panel", {
+    ...context,
     projectId,
     panelId,
   });
@@ -432,8 +439,9 @@ export const assignPanelToProject = async ({ projectId, panelId }) => {
 /**
  * Bulk assign panels to projects
  */
-export const bulkAssignPanelsToProjects = async (assignments) => {
+export const bulkAssignPanelsToProjects = async (assignments, context) => {
   const response = await api.post("/coordinator/panels/bulk-assign", {
+    ...context,
     assignments,
   });
   return response.data;

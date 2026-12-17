@@ -7,7 +7,7 @@ import { requireProjectCoordinator } from "../middlewares/rbac.js";
 import { checkCoordinatorPermission } from "../middlewares/rbac.js";
 import { checkFeatureLock } from "../middlewares/featureLock.js";
 import { broadcastBlockMiddleware } from "../middlewares/broadcastBlock.js";
-import { validateRequired } from "../middlewares/validation.js";
+import { requireCoordinatorWriteContext, validateRequired } from "../middlewares/validation.js";
 import { validateSpecialization } from "../middlewares/validation.js";
 import { validateTeamSize } from "../middlewares/featureLock.js";
 import { validatePanelSize } from "../middlewares/featureLock.js";
@@ -16,6 +16,9 @@ const router = express.Router();
 
 // Authentication and role guards
 router.use(authenticate);
+router.post("/projects/bulk", requireCoordinatorWriteContext("projects"));
+router.post("/student/bulk", requireCoordinatorWriteContext("students"));
+router.post(["/projects", "/student", "/panels/bulk-assign"], requireCoordinatorWriteContext());
 // router.use(requireRole("project_coordinator")); // Removed: Role is "faculty", check isProjectCoordinator instead
 router.use(requireProjectCoordinator);
 router.use(broadcastBlockMiddleware); // Block access when admin broadcasts a block message

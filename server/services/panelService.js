@@ -1,4 +1,4 @@
-import { canonicalContext, contextFields, contextValue, readMasterContext, exactContextRegex } from "../utils/academicContext.js";
+import { canonicalContext, contextFields, contextValue, readMasterContext, exactContextRegex, isAllContext } from "../utils/academicContext.js";
 import Panel from "../models/panelSchema.js";
 import Faculty from "../models/facultySchema.js";
 import Project from "../models/projectSchema.js";
@@ -806,6 +806,9 @@ export class PanelService {
    * Bulk assign panels to projects based on Excel upload data
    */
   static async bulkAssignPanelsToProjects(assignments, assignedBy = null, filters = {}) {
+    if (typeof filters.academicYear !== "string" || !filters.academicYear.trim() || isAllContext(filters.academicYear)) {
+      throw Object.assign(new Error("Select an academic term before assigning panels."), { statusCode: 400 });
+    }
     const results = {
       assignedCount: 0,
       errors: 0,
@@ -828,20 +831,17 @@ export class PanelService {
         }
 
         // Find Project
-        let project = null;
+        const projectFilter = { ...scope, status: { $ne: "archived" } };
+        if (projectName) projectFilter.name = exactContextRegex(projectName);
         if (studentRegNo) {
           // Team members may come from other programmes; match the regNo within the year
-          const [student] = await Student.find({ regNo: exactContextRegex(studentRegNo), ...(scope.academicYear ? { academicYear: scope.academicYear } : {}) }).select("_id").limit(1);
-          if (!student) throw new Error(`Student ${studentRegNo} not found`);
-          const matches = await Project.find({ ...scope, name: exactContextRegex(projectName), status: { $ne: "archived" } }).limit(2);
-          if (matches.length > 1) throw new Error("Project title matches multiple contexts. Select school, programme and year or identify its student.");
-          project = matches[0];
-        } else if (projectName) {
-          project = await Project.findOne({ 
-            name: { $regex: new RegExp(`^${projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, "i") },
-            status: { $ne: "archived" }
-          });
+          const students = await Student.find({ regNo: exactContextRegex(studentRegNo), academicYear: scope.academicYear }).select("_id");
+          if (!students.length) throw new Error(`Student ${studentRegNo} not found in ${scope.academicYear}.`);
+          projectFilter.students = { $in: students.map(student => student._id) };
         }
+        const projects = await Project.find(projectFilter).limit(2);
+        if (projects.length > 1) throw new Error("Multiple projects match in this term. Specify both the project title and student registration number.");
+        const [project] = projects;
 
         if (!project) {
           throw new Error(`Project not found for ${projectName || studentRegNo}`);

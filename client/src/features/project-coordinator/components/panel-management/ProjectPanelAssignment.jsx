@@ -52,10 +52,14 @@ const ProjectPanelAssignment = () => {
       
       const [projectsRes, panelsRes] = await Promise.all([
         fetchProjects({
+          school: selectedFilters.school,
+          program: selectedFilters.program,
           academicYear: selectedFilters.year,
           semester: selectedFilters.semester
         }),
         fetchPanels({
+          school: selectedFilters.school,
+          program: selectedFilters.program,
           academicYear: selectedFilters.year,
           semester: selectedFilters.semester
         })
@@ -88,7 +92,7 @@ const ProjectPanelAssignment = () => {
       const response = await assignPanelToProject({
         projectId: selectedProject._id,
         panelId: selectedPanel._id
-      });
+      }, { school: filters.school, program: filters.program, academicYear: filters.year });
 
       if (response.success) {
         showToast('Panel assigned to project successfully', 'success');

@@ -71,6 +71,7 @@ export class StudentService {
     // Find active project for this student
     const project = await Project.findOne({
       students: student._id,
+      academicYear: student.academicYear,
       status: "active"
     })
       .populate("guideFaculty", "name")
@@ -206,10 +207,12 @@ export class StudentService {
 
     // Get all student IDs
     const studentIds = students.map(s => s._id);
+    const termByStudent = new Map(students.map(student => [String(student._id), contextValue(student.academicYear)]));
 
     // Find active projects for these students
     const projects = await Project.find({
       students: { $in: studentIds },
+      academicYear: { $in: [...new Set(students.map(student => student.academicYear))] },
       status: "active"
     })
       .populate("guideFaculty", "name")
@@ -230,8 +233,8 @@ export class StudentService {
       projects.forEach(project => {
         if (!project.students) return;
         project.students.forEach(sId => {
-          if (!sId) return;
-          const studentIdStr = sId.toString();
+          const studentIdStr = String(sId);
+          if (termByStudent.get(studentIdStr) !== contextValue(project.academicYear)) return;
           // Get teammates (exclude self)
           const teammates = project.students
             .filter(id => id && id.toString() !== studentIdStr)
@@ -751,7 +754,7 @@ export class StudentService {
     }
 
     // Graded on the team's rubric, which may be another programme's
-    const project = await Project.findOne({ students: student._id, status: "active" }).select("school program academicYear").lean();
+    const project = await Project.findOne({ students: student._id, academicYear: student.academicYear, status: "active" }).select("school program academicYear").lean();
     const schema = await MarkingSchema.findOne(this.contextOf(project || student)).lean();
 
     if (!schema) {
@@ -898,14 +901,15 @@ export class StudentService {
               currentGuide = faculty;
               // Check if project already exists for this student
               const existingProject = await Project.findOne({
-                students: existing ? existing._id : student._id,
+                students: student._id,
+                academicYear,
                 status: "active"
               });
 
               if (!existingProject) {
                 const newProject = new Project({
                   name: `Project - ${studentData.regNo}`,
-                  students: [existing ? existing._id : student._id],
+                  students: [student._id],
                   guideFaculty: faculty._id,
                   academicYear,
                   school,

@@ -2220,7 +2220,7 @@ export async function bulkAssignPanels(req, res) {
       data: result
     });
   } catch (error) {
-    res.status(500).json({
+    res.status(error.statusCode || 500).json({
       success: false,
       message: error.message || "Failed to bulk assign panels."
     });

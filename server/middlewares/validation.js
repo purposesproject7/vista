@@ -1,6 +1,27 @@
 import { logger } from "../utils/logger.js";
 import Faculty from "../models/facultySchema.js";
 import Project from "../models/projectSchema.js";
+import { isAllContext } from "../utils/academicContext.js";
+
+// Older upload clients put the selected context on each row. Lift it before
+// coordinator permissions are resolved so that the primary term isn't used.
+export const requireCoordinatorWriteContext = (rowsKey) => (req, res, next) => {
+  const body = req.body || {};
+  const firstRow = rowsKey && Array.isArray(body[rowsKey]) ? body[rowsKey][0] : undefined;
+  const school = body.school ?? req.query.school ?? firstRow?.school;
+  const program = body.program ?? req.query.program ?? firstRow?.program ?? body.department ?? firstRow?.department;
+  const academicYear = body.academicYear ?? req.query.academicYear ?? firstRow?.academicYear;
+  if (![program, academicYear, ...(school === undefined ? [] : [school])].every(
+    value => typeof value === "string" && value.trim() && !isAllContext(value),
+  )) {
+    return res.status(400).json({
+      success: false,
+      message: "Select a programme and academic term before submitting.",
+    });
+  }
+  req.body = { ...body, ...(school !== undefined && { school }), program, academicYear };
+  next();
+};
 
 /**
  * Validate required fields in request body

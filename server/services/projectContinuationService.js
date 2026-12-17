@@ -13,6 +13,7 @@ const reject = (message, statusCode = 400) => Object.assign(new Error(message), 
 const id = item => String(item?._id || item);
 const termOrder = ["fall", "winter", "spring", "summer"];
 const MAX_IMPORT_ROWS = 250;
+let standaloneWrites = Promise.resolve();
 
 function earlierYear(source, target) {
   if (contextValue(source) === contextValue(target)) return false;
@@ -34,11 +35,13 @@ async function resolveContext(input) {
   return { target, master };
 }
 
-async function continuationContext(input) {
+async function continuationContext(input, writing = false) {
   const context = await resolveContext(input);
   const schema = await MarkingSchema.findOne(context.target).select("allowProjectContinuation").lean();
   if (!schema?.allowProjectContinuation) throw reject("Enable project continuation for the target academic year first.", 409);
-  return context;
+  if (!writing) return context;
+  const { setName, msg } = await Project.db.db.admin().command({ hello: 1 });
+  return { ...context, useTransaction: Boolean(setName || msg === "isdbgrid") };
 }
 
 export async function saveContinuationSetting(input) {
@@ -79,115 +82,176 @@ export async function continuationOptions(input) {
   return { enabled, projects: projects.filter(project => !continued.has(id(project))), panels, guides, continuedProjects };
 }
 
-async function resolveTeam(source, target, master) {
+async function resolveTeam(source, target, master, session) {
   if (!source.students.length) throw reject("Add students to the source project first.");
-  const previous = await Student.find({ _id: { $in: source.students } }).select("regNo name school program").lean();
+  const previous = await Student.find({ _id: { $in: source.students } })
+    .select("regNo name emailId phoneNumber school program isActive").session(session).lean();
+  const byId = new Map(previous.map(student => [id(student), student]));
+  if (source.students.some(studentId => !byId.has(id(studentId)))) {
+    throw reject("A student record from the source team is missing.", 409);
+  }
+  if (new Set(previous.map(student => contextValue(student.regNo))).size !== source.students.length) {
+    throw reject("A student appears more than once on the source team.", 409);
+  }
   const records = await Student.find({
-    academicYear: target.academicYear, isActive: { $ne: false },
+    academicYear: target.academicYear,
     regNo: { $in: previous.map(student => exactContextRegex(student.regNo)) },
-  }).select("regNo school program").lean();
-  const links = [];
-  const missing = [];
-  for (const previousId of source.students) {
-    const student = previous.find(item => id(item) === id(previousId));
-    if (!student) throw reject("A student record from the source team is missing.", 409);
+  }).select("regNo school program isActive").session(session).lean();
+  return source.students.map(previousId => {
+    const student = byId.get(id(previousId));
     const home = canonicalContext(student, master, { strict: false });
+    const key = JSON.stringify([student.regNo, home.school, home.program].map(contextValue));
     const matches = records.filter(record => {
       if (contextValue(record.regNo) !== contextValue(student.regNo)) return false;
       const candidate = canonicalContext(record, master, { strict: false });
       return contextValue(candidate.school) === contextValue(home.school) &&
         contextValue(candidate.program) === contextValue(home.program);
     });
-    if (matches.length !== 1) missing.push(student.regNo);
-    else links.push({ previousStudent: previousId, student: matches[0]._id });
-  }
-  if (missing.length) {
-    throw reject(`Enroll these students in their home programmes for ${target.academicYear} first: ${missing.join(", ")}.`, 409);
-  }
-  const occupied = await Project.findOne({ academicYear: target.academicYear,
-    students: { $in: links.map(link => link.student) }, status: continuable }).select("name").lean();
-  if (occupied) throw reject(`A target-year team member is already assigned to ${occupied.name}.`, 409);
-  return links;
+    if (matches.length > 1) throw reject(`Student ${student.regNo} has multiple enrolments in their home programme for ${target.academicYear}.`, 409);
+    const existing = matches[0];
+    if ((existing ?? student).isActive === false) {
+      throw reject(`Student ${student.regNo} has an inactive enrolment. Check their enrolment before continuing this project.`, 409);
+    }
+    if (existing) return { key, previousStudent: previousId, student: existing._id };
+
+    const { regNo, name, emailId, phoneNumber } = student;
+    if (![regNo, name, emailId].every(value => value?.trim())) {
+      throw reject(`Complete the profile for student ${regNo || "on the source team"} before continuing this project.`, 409);
+    }
+    const enrollment = {
+      ...canonicalContext({ ...home, academicYear: target.academicYear }, master),
+      regNo, name, emailId, phoneNumber,
+    };
+    return { key, previousStudent: previousId, enrollment };
+  });
 }
 
-async function prepareContinuation(input, { target, master }, reservations) {
+async function ensureTeamAvailable(students, target, session) {
+  const studentIds = students.flatMap(link => link.student ? [link.student] : []);
+  if (!studentIds.length) return;
+  const occupied = await Project.findOne({ academicYear: target.academicYear,
+    students: { $in: studentIds }, status: continuable }).select("name").session(session).lean();
+  if (occupied) throw reject(`A target-year team member is already assigned to ${occupied.name}.`, 409);
+}
+
+async function prepareContinuation(input, { target, master }, { reservations, session = null } = {}) {
   const { sourceProjectId, panelId, guideId } = input;
   if (![sourceProjectId, panelId, ...(guideId ? [guideId] : [])].every(value => mongoose.isObjectIdOrHexString(value))) {
     throw reject("Select a source project, a target-year panel and an optional replacement guide.");
   }
-  const [existing, source] = await Promise.all([
-    Project.exists({ "continuation.fromProject": sourceProjectId }),
-    Project.findOne({ _id: sourceProjectId, school: target.school, program: target.program, status: continuable }).lean(),
-  ]);
+  const source = await Project.findOne({ _id: sourceProjectId, school: target.school, program: target.program, status: continuable })
+    .session(session).lean();
   if (!source || !earlierYear(source.academicYear, target.academicYear)) {
     throw reject("Select a project from an earlier year of this programme.");
   }
-  if (existing) throw reject("This project already has a continuation.", 409);
+  if (await Project.exists({ "continuation.fromProject": sourceProjectId }).session(session)) {
+    throw reject("This project already has a continuation.", 409);
+  }
   if (reservations?.projects.has(id(source))) throw reject("This project is already listed in an earlier ready row.", 409);
 
-  const [guide, panel, students, config] = await Promise.all([
-    Faculty.findOne({ _id: guideId || source.guideFaculty, isActive: { $ne: false },
-      ...(guideId && id(guideId) !== id(source.guideFaculty) && { school: target.school, role: "faculty" }) }).select("name").lean(),
-    Panel.findOne({ ...target, ...eligiblePanel, _id: panelId }).select("panelName maxProjects").lean(),
-    resolveTeam(source, target, master),
-    ProgramConfig.findOne(target).lean(),
-  ]);
+  const guide = await Faculty.findOne({ _id: guideId || source.guideFaculty, isActive: { $ne: false },
+    ...(guideId && id(guideId) !== id(source.guideFaculty) && { school: target.school, role: "faculty" }) })
+    .select("name").session(session).lean();
   if (!guide) throw reject("Select an active guide. A replacement must belong to the target school.");
-  if (!panel) {
-    throw reject("Select an active target-year panel with evaluators.");
+  const panel = await Panel.findOne({ ...target, ...eligiblePanel, _id: panelId })
+    .select("panelName maxProjects").session(session).lean();
+  if (!panel) throw reject("Select an active target-year panel with evaluators.");
+  const students = await resolveTeam(source, target, master, session);
+  if (students.some(link => reservations?.students.has(link.key))) {
+    throw reject("A target-year team member is already assigned in an earlier ready row.", 409);
   }
-
+  await ensureTeamAvailable(students, target, session);
+  const config = await ProgramConfig.findOne(target).session(session).lean();
   if (config && (students.length < config.minTeamSize || students.length > config.maxTeamSize)) {
     throw reject("The team size is outside the target programme's limits.");
   }
-  const [guideLoad, panelLoad] = await Promise.all([
-    Project.countDocuments({ ...target, guideFaculty: guide._id, status: "active" }),
-    Project.countDocuments({ ...target, panel: panel._id, status: "active" }),
-  ]);
-  const pendingGuideLoad = reservations?.guides.get(id(guide)) || 0;
-  const pendingPanelLoad = reservations?.panels.get(id(panel)) || 0;
-  if (config?.maxProjectsPerGuide && guideLoad + pendingGuideLoad >= config.maxProjectsPerGuide) throw reject("The guide has reached the target-year project limit.", 409);
+  if (config?.maxProjectsPerGuide) {
+    const guideLoad = await Project.countDocuments({ ...target, guideFaculty: guide._id, status: "active" }).session(session);
+    const pendingGuideLoad = reservations?.guides.get(id(guide)) || 0;
+    if (guideLoad + pendingGuideLoad >= config.maxProjectsPerGuide) throw reject("The guide has reached the target-year project limit.", 409);
+  }
   const panelLimit = panel.maxProjects ?? config?.maxProjectsPerPanel;
-  if (panelLimit && panelLoad + pendingPanelLoad >= panelLimit) throw reject("The panel has reached its project limit.", 409);
-
-  if (students.some(link => reservations?.students.has(id(link.student)))) {
-    throw reject("A target-year team member is already assigned in an earlier ready row.", 409);
+  if (panelLimit) {
+    const panelLoad = await Project.countDocuments({ ...target, panel: panel._id, status: "active" }).session(session);
+    const pendingPanelLoad = reservations?.panels.get(id(panel)) || 0;
+    if (panelLoad + pendingPanelLoad >= panelLimit) throw reject("The panel has reached its project limit.", 409);
   }
   return { source, guide, panel, students };
 }
 
-async function createContinuation({ source, guide, panel, students }, target, actorId) {
+async function createContinuation({ source, guide, panel, students }, target, actorId, session) {
+  const pending = new Map(students.filter(link => link.enrollment)
+    .map(link => [id(link.previousStudent), new Student(link.enrollment)]));
+  for (const student of pending.values()) {
+    student.$session(session);
+    await student.validate();
+  }
+  const existing = students.flatMap(link => link.student ? [link.student] : []);
+  if (session && existing.length) {
+    // Concurrent continuations sharing an existing enrolment must contend on it.
+    await Student.updateMany({ _id: { $in: existing } }, { $inc: { __v: 1 } }, { session });
+  }
+  for (const student of pending.values()) {
+    await student.save({ session, validateBeforeSave: false });
+  }
+  const links = students.map(({ previousStudent, student }) => ({
+    previousStudent,
+    student: student ?? pending.get(id(previousStudent))._id,
+  }));
+  await ensureTeamAvailable(links, target, session);
+  const project = await new Project({
+    ...target, name: source.name, type: source.type, specialization: source.specialization,
+    description: source.description, sdgGoal: source.sdgGoal, abstract: source.abstract,
+    ...(source.titleAbstractStatus === "accepted" && {
+      titleAbstractStatus: "accepted", proposedTitle: source.proposedTitle,
+      proposedAbstract: source.proposedAbstract, titleAbstractAcceptedBy: source.titleAbstractAcceptedBy,
+      titleAbstractAcceptedAt: source.titleAbstractAcceptedAt,
+    }),
+    guideFaculty: guide._id, panel: panel._id, students: links.map(link => link.student),
+    teamSize: links.length,
+    history: [{ action: "created", performedBy: actorId }],
+    continuation: {
+      fromProject: source._id, previousGuide: source.guideFaculty, previousPanel: source.panel,
+      previousReviewPanels: source.reviewPanels, students: links, continuedBy: actorId,
+    },
+  }).save({ session });
+  return { _id: project._id, name: project.name, academicYear: project.academicYear, createdEnrollments: pending.size };
+}
 
-  // Ensure the uniqueness constraint is installed before accepting concurrent continuations.
-  await Project.init();
+async function applyContinuation(input, context, actorId) {
+  // Keep both uniqueness constraints available before starting a transaction.
+  await Promise.all([Project.init(), Student.init()]);
+  const apply = async session => {
+    const prepared = await prepareContinuation(input, context, { session });
+    const project = await createContinuation(prepared, context.target, actorId, session);
+    return { prepared, project };
+  };
+  const write = () => {
+    if (context.useTransaction) return Project.db.transaction(apply);
+    // Standalone MongoDB has no transactions. Serialize continuations and reuse
+    // any valid enrolments that a previous attempt already created.
+    const next = standaloneWrites.then(() => apply(null));
+    standaloneWrites = next.catch(() => {});
+    return next;
+  };
   try {
-    const project = await Project.create({
-      ...target, name: source.name, type: source.type, specialization: source.specialization,
-      description: source.description, sdgGoal: source.sdgGoal, abstract: source.abstract,
-      ...(source.titleAbstractStatus === "accepted" && {
-        titleAbstractStatus: "accepted", proposedTitle: source.proposedTitle,
-        proposedAbstract: source.proposedAbstract, titleAbstractAcceptedBy: source.titleAbstractAcceptedBy,
-        titleAbstractAcceptedAt: source.titleAbstractAcceptedAt,
-      }),
-      guideFaculty: guide._id, panel: panel._id, students: students.map(link => link.student),
-      teamSize: students.length,
-      history: [{ action: "created", performedBy: actorId }],
-      continuation: {
-        fromProject: source._id, previousGuide: source.guideFaculty, previousPanel: source.panel,
-        previousReviewPanels: source.reviewPanels, students, continuedBy: actorId,
-      },
-    });
-    return { _id: project._id, name: project.name, academicYear: project.academicYear };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await write();
+      } catch (error) {
+        if (error.code !== 11000 || attempt) throw error;
+      }
+    }
   } catch (error) {
-    if (error.code === 11000) throw reject("This project already has a continuation, or its target-year record conflicts.", 409);
+    if (error.code === 11000) throw reject("A target-year enrolment or project record conflicts. Check student identity indexes and retry.", 409);
     throw error;
   }
 }
 
 export async function continueProject(input, actorId) {
-  const context = await continuationContext(input);
-  const prepared = await prepareContinuation(input, context);
-  return createContinuation(prepared, context.target, actorId);
+  const context = await continuationContext(input, true);
+  const { project } = await applyContinuation(input, context, actorId);
+  return project;
 }
 
 function importCell(row, field) {
@@ -235,7 +299,7 @@ export async function importProjectContinuations(input, actorId, preview) {
   if (!Array.isArray(rows) || !rows.length || rows.length > MAX_IMPORT_ROWS) {
     throw reject(`Upload between 1 and ${MAX_IMPORT_ROWS} project rows at a time.`);
   }
-  const context = await continuationContext(input);
+  const context = await continuationContext(input, !preview);
   const reservations = preview ? { projects: new Set(), students: new Set(), guides: new Map(), panels: new Map() } : undefined;
   const results = [];
   for (const [index, row] of rows.entries()) {
@@ -244,17 +308,20 @@ export async function importProjectContinuations(input, actorId, preview) {
       result.projectName = importCell(row, "projectName");
       result.panelName = importCell(row, "panel");
       const choices = await resolveImportRow(row, context);
-      const prepared = await prepareContinuation(choices, context, reservations);
+      const { prepared, project } = preview
+        ? { prepared: await prepareContinuation(choices, context, { reservations }) }
+        : await applyContinuation(choices, context, actorId);
       const { source, guide, panel, students } = prepared;
       Object.assign(result, { projectName: source.name, sourceAcademicYear: source.academicYear, panelName: panel.panelName, guideName: guide.name });
       if (preview) {
         reservations.projects.add(id(source));
-        students.forEach(link => reservations.students.add(id(link.student)));
+        students.forEach(link => reservations.students.add(link.key));
         reservations.guides.set(id(guide), (reservations.guides.get(id(guide)) || 0) + 1);
         reservations.panels.set(id(panel), (reservations.panels.get(id(panel)) || 0) + 1);
         result.assignment = { sourceProjectId: id(source), panelId: id(panel), guideId: id(guide) };
+        result.newEnrollments = students.filter(link => link.enrollment).length;
       } else {
-        await createContinuation(prepared, context.target, actorId);
+        result.createdEnrollments = project.createdEnrollments;
       }
       result.status = preview ? "ready" : "continued";
     } catch (error) {

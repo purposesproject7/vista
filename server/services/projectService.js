@@ -9,7 +9,13 @@ import ProgramConfig from "../models/programConfigSchema.js";
 import ReviewBestProject from "../models/reviewBestProjectSchema.js";
 import { applyBestProjectSelections } from "./bestProjectService.js";
 import { logger } from "../utils/logger.js";
-import { readMasterContext, canonicalContext, contextValue } from "../utils/academicContext.js";
+import { readMasterContext, canonicalContext, contextValue, exactContextRegex, isAllContext } from "../utils/academicContext.js";
+
+function requireAcademicTerm(academicYear) {
+  if (typeof academicYear !== "string" || !academicYear.trim() || isAllContext(academicYear)) {
+    throw Object.assign(new Error("Select an academic term for the project."), { statusCode: 400 });
+  }
+}
 
 export class ProjectService {
   static async assertProjectsCanMerge(projects) {
@@ -379,9 +385,12 @@ export class ProjectService {
    * Of one regNo's records in the team's year, the one to add to the team:
    * the record in the team's own school/programme, else the only one.
    */
-  static pickTeamMember(records, context) {
+  static pickTeamMember(records, context, master) {
     if (records.length <= 1) return records[0] || null;
-    const own = records.filter((r) => contextValue(r.school) === contextValue(context.school) && contextValue(r.program) === contextValue(context.program));
+    const own = records.filter(record => {
+      const home = canonicalContext(record, master, { strict: false });
+      return contextValue(home.school) === contextValue(context.school) && contextValue(home.program) === contextValue(context.program);
+    });
     if (own.length === 1) return own[0];
     throw new Error(`Student ${records[0].regNo} has several records in ${context.academicYear}; add them from the team's own programme or remove the extra record.`);
   }
@@ -481,6 +490,7 @@ export class ProjectService {
     const batchMaster = await readMasterContext();
     const groups = new Map();
     for (const row of projectsToCreate) {
+      requireAcademicTerm(row.academicYear);
       const context = canonicalContext(row, batchMaster);
       const key = `${context.school}|${context.program}|${context.academicYear}`;
       if (!groups.has(key)) groups.set(key, []);
@@ -511,9 +521,7 @@ export class ProjectService {
       ...new Set(
         projectsToCreate.flatMap((p) => {
           const members = p.students || p.teamMembers || [];
-          return members.map((s) =>
-            typeof s === "string" ? s.toUpperCase() : s.regNo.toUpperCase()
-          ).filter(Boolean);
+          return members.map(s => contextValue(typeof s === "string" ? s : s?.regNo)).filter(Boolean);
         })
       ),
     ];
@@ -523,31 +531,18 @@ export class ProjectService {
     const { academicYear, school, program } = projectsToCreate[0] || {};
 
     // Run all prefetch queries in parallel
-    const [faculties, students, config, projectsWithStudents] =
+    const [faculties, students, config] =
       await Promise.all([
         Faculty.find({ employeeId: { $in: uniqueGuideEmpIds } }).lean(),
         allRegNos.length
-          ? Student.find({ academicYear, regNo: { $in: allRegNos.map(r => new RegExp(`^${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) } }).lean()
+          ? Student.find({ academicYear, regNo: { $in: allRegNos.map(exactContextRegex) } }).lean()
           : Promise.resolve([]),
         ProgramConfig.findOne({ academicYear, school, program }).lean(),
-        // Fetch all active projects that contain any of these students
-        allRegNos.length
-          ? Student.find({ academicYear, regNo: { $in: allRegNos.map(r => new RegExp(`^${r.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i')) } })
-              .select("_id regNo")
-              .lean()
-              .then((foundStudents) => {
-                const ids = foundStudents.map((s) => s._id);
-                return ids.length
-                  ? Project.find({
-                      students: { $in: ids },
-                      status: "active",
-                    })
-                      .select("students name")
-                      .lean()
-                  : [];
-              })
-          : Promise.resolve([]),
       ]);
+    const projectsWithStudents = students.length
+      ? await Project.find({ academicYear, students: { $in: students.map(student => student._id) }, status: "active" })
+        .select("students name").lean()
+      : [];
 
     // Build fast lookup Maps
     const facultyByEmpId = new Map(
@@ -556,7 +551,7 @@ export class ProjectService {
     // A regNo may have several records in one year (one per programme)
     const studentByRegNo = new Map();
     for (const s of students) {
-      const key = s.regNo.toUpperCase();
+      const key = contextValue(s.regNo);
       studentByRegNo.set(key, [...(studentByRegNo.get(key) || []), s]);
     }
 
@@ -614,9 +609,8 @@ export class ProjectService {
           );
         }
 
-        const master = await readMasterContext();
-        const guideContext = canonicalContext(guide, master, { strict: false });
-        const projectContext = canonicalContext({ school: pSchool, program: pProgram }, master);
+        const guideContext = canonicalContext(guide, batchMaster, { strict: false });
+        const projectContext = { school: pSchool, program: pProgram, academicYear: pYear };
         if (!ignoreDepartmentMismatch && (guideContext.school !== projectContext.school || !guideContext.program.includes(projectContext.program))) {
           throw new Error("Guide must belong to the same school and program as the project.");
         }
@@ -653,9 +647,9 @@ export class ProjectService {
             typeof studentData === "string" ? studentData : studentData?.regNo;
           if (!regNo) throw new Error("Invalid student data. Expected Reg No.");
 
-          const student = ProjectService.pickTeamMember(studentByRegNo.get(regNo.toUpperCase()) || [], projectContext);
+          const student = ProjectService.pickTeamMember(studentByRegNo.get(contextValue(regNo)) || [], projectContext, batchMaster);
           if (!student) {
-            throw new Error(`Student with Reg No ${regNo} not found.`);
+            throw new Error(`Student with Reg No ${regNo} is not enrolled in ${pYear}.`);
           }
 
           // Check if already in an active project
@@ -723,7 +717,7 @@ export class ProjectService {
           guideFacultyEmpId: projectData.guideFacultyEmpId,
           teamMembers: (() => {
             const m = projectData.students || projectData.teamMembers || [];
-            return m.map((s) => (typeof s === "string" ? s : s.regNo));
+            return m.map((s) => (typeof s === "string" ? s : s?.regNo));
           })(),
           error: error.message,
         });
@@ -749,6 +743,7 @@ export class ProjectService {
       type,
       ignoreDepartmentMismatch,
     } = data;
+    requireAcademicTerm(academicYear);
 
     // Validate guide faculty exists
     const normalizedGuideId = String(guideFacultyEmpId).trim();
@@ -828,8 +823,9 @@ export class ProjectService {
 
       // 1. Check if student exists
       let student = ProjectService.pickTeamMember(
-        await Student.find({ regNo, academicYear: projectAcademicYear }),
-        { school: projectSchool, program: projectProgram, academicYear: projectAcademicYear }
+        await Student.find({ regNo: exactContextRegex(regNo), academicYear: projectAcademicYear }),
+        projectContext,
+        master,
       );
 
       // 2. If valid object provided and student not found, create them
@@ -866,7 +862,7 @@ export class ProjectService {
         }
       } else if (!student) {
         // Only string provided or incomplete object, and not found
-        throw new Error(`Student with Reg No ${regNo} not found.`);
+        throw new Error(`Student with Reg No ${regNo} is not enrolled in ${projectAcademicYear}.`);
       }
 
       // If object provided and student exists, update details?
@@ -876,6 +872,7 @@ export class ProjectService {
       // Check if student is already assigned to an active project
       const existingProject = await Project.findOne({
         students: student._id,
+        academicYear: projectAcademicYear,
         status: "active",
       });
 
@@ -994,7 +991,8 @@ export class ProjectService {
     // ---------- Remove students from project ----------
     if (Array.isArray(removeStudents) && removeStudents.length > 0) {
       const studentsToRemove = await Student.find({
-        regNo: { $in: removeStudents },
+        _id: { $in: project.students },
+        regNo: { $in: removeStudents.map(exactContextRegex) },
       }).select("_id regNo");
 
       const removeIds = new Set(studentsToRemove.map((s) => s._id.toString()));
@@ -1017,36 +1015,44 @@ export class ProjectService {
     // ---------- Add students to project ----------
     let addedStudentsCount = 0;
     if (Array.isArray(addStudents) && addStudents.length > 0) {
+      const master = await readMasterContext();
+      const context = canonicalContext(project, master);
+      requireAcademicTerm(context.academicYear);
       const regNos = addStudents.map((s) =>
-        typeof s === "string" ? s : s.regNo
-      );
+        typeof s === "string" ? s : s?.regNo
+      ).filter(Boolean);
 
       const existingStudents = await Student.find({
-        regNo: { $in: regNos },
+        academicYear: context.academicYear,
+        regNo: { $in: regNos.map(exactContextRegex) },
       });
 
-      const existingByRegNo = new Map(
-        existingStudents.map((s) => [s.regNo, s])
-      );
-
       for (const item of addStudents) {
-        const regNo = typeof item === "string" ? item : item.regNo;
+        const regNo = typeof item === "string" ? item : item?.regNo;
         if (!regNo) continue;
 
-        const student = existingByRegNo.get(regNo);
-        if (!student) continue;
+        const student = this.pickTeamMember(
+          existingStudents.filter(record => contextValue(record.regNo) === contextValue(regNo)),
+          context,
+          master,
+        );
+        if (!student) throw new Error(`Student with Reg No ${regNo} is not enrolled in ${context.academicYear}.`);
 
         const studentIdStr = student._id.toString();
         const alreadyInProject = project.students.some(
           (sid) => sid.toString() === studentIdStr
         );
         if (!alreadyInProject) {
+          const assigned = await Project.findOne({
+            _id: { $ne: project._id }, academicYear: context.academicYear, students: student._id, status: "active",
+          }).select("name").lean();
+          if (assigned) throw new Error(`Student ${regNo} is already assigned to project '${assigned.name}'.`);
           project.students.push(student._id);
           addedStudentsCount++;
         }
 
         if (typeof item === "object") {
-          Object.assign(student, item);
+          Object.assign(student, { ...item, academicYear: student.academicYear });
           await student.save();
         }
       }
@@ -1251,10 +1257,10 @@ export class ProjectService {
     let updatedStudents = 0;
     if (studentUpdates && Array.isArray(studentUpdates)) {
       for (const studentData of studentUpdates) {
-        const student = await Student.findOne({ regNo: studentData.regNo, _id: { $in: project.students } });
+        const student = await Student.findOne({ regNo: studentData.regNo, academicYear: project.academicYear, _id: { $in: project.students } });
 
         if (student) {
-          Object.assign(student, studentData);
+          Object.assign(student, { ...studentData, academicYear: student.academicYear });
           await student.save();
           updatedStudents++;
 
